@@ -51,7 +51,12 @@ var import_obsidian = require("obsidian");
 var DEFAULT_SETTINGS = {
   expandSidebar_onClickRibbon: false,
   expandSidebar_onClickNoteTitle: false,
+  expandSidebar_onClickLeftEdge: false,
+  leftEdgeClickDistance: 50,
+  expandSidebar_onClickRightEdge: false,
+  rightEdgeClickDistance: 50,
   lockSidebar: false,
+  lockSidebar_onDoubleClick: false,
   leftPinActive: false,
   rightPinActive: false
 };
@@ -121,8 +126,7 @@ var AutoHidePlugin = class extends import_obsidian.Plugin {
         return;
       }
       if (evt.target.classList.contains("view-header-title") && this.settings.expandSidebar_onClickNoteTitle) {
-        if (this.leftSplit.collapsed == true)
-          this.leftSplit.expand();
+        if (this.leftSplit.collapsed == true) this.leftSplit.expand();
         return;
       }
       if (!this.settings.leftPinActive) {
@@ -135,20 +139,76 @@ var AutoHidePlugin = class extends import_obsidian.Plugin {
     this.registerDomEvent(this.leftRibbonEl, "click", (evt) => {
       if (this.settings.expandSidebar_onClickRibbon) {
         if (evt.target == this.leftRibbonEl) {
-          if (this.leftSplit.collapsed == true)
-            this.leftSplit.expand();
+          if (this.leftSplit.collapsed == true) this.leftSplit.expand();
         }
       }
     });
     this.registerDomEvent(this.rightRibbonEl, "click", (evt) => {
       if (this.settings.expandSidebar_onClickRibbon) {
         if (evt.target == this.rightRibbonEl) {
-          if (this.rightSplit.collapsed == true)
-            this.rightSplit.expand();
+          if (this.rightSplit.collapsed == true) this.rightSplit.expand();
         }
       }
     });
+    this.registerDomEvent(this.app.workspace.containerEl, "click", (evt) => {
+      if (!this.settings.expandSidebar_onClickLeftEdge) {
+        return;
+      }
+      const viewContent = evt.target.closest(".view-content");
+      if (viewContent == null || !this.rootSplitEl.contains(viewContent)) {
+        return;
+      }
+      if (this.leftSplit.collapsed == false) {
+        return;
+      }
+      const rootRect = this.rootSplitEl.getBoundingClientRect();
+      const distanceFromLeftEdge = evt.clientX - rootRect.left;
+      if (distanceFromLeftEdge < 0 || distanceFromLeftEdge > this.settings.leftEdgeClickDistance) {
+        return;
+      }
+      this.leftSplit.expand();
+    });
+    this.registerDomEvent(this.app.workspace.containerEl, "click", (evt) => {
+      if (!this.settings.expandSidebar_onClickRightEdge) {
+        return;
+      }
+      const viewContent = evt.target.closest(".view-content");
+      if (viewContent == null || !this.rootSplitEl.contains(viewContent)) {
+        return;
+      }
+      if (this.rightSplit.collapsed == false) {
+        return;
+      }
+      const rootRect = this.rootSplitEl.getBoundingClientRect();
+      const distanceFromRightEdge = rootRect.right - evt.clientX;
+      if (distanceFromRightEdge < 0 || distanceFromRightEdge > this.settings.rightEdgeClickDistance) {
+        return;
+      }
+      this.rightSplit.expand();
+    });
+    this.registerDomEvent(document, "dblclick", (_0) => __async(this, [_0], function* ({ target }) {
+      var _a;
+      if (!this.settings.lockSidebar_onDoubleClick || !(target instanceof Node)) {
+        return;
+      }
+      const sidebars = [this.leftSplit, this.rightSplit];
+      const sidebar = sidebars.find((split) => {
+        var _a2;
+        return (_a2 = split.containerEl) == null ? void 0 : _a2.contains(target);
+      });
+      if (!sidebar) {
+        return;
+      }
+      const key = sidebar === this.leftSplit ? "leftPinActive" : "rightPinActive";
+      this.settings[key] = !this.settings[key];
+      const button = (_a = sidebar.containerEl) == null ? void 0 : _a.querySelector(".auto-hide-button");
+      if (button) {
+        (0, import_obsidian.setIcon)(button, this.settings[key] ? "oah-filled-pin" : "oah-pin");
+      }
+      yield this.saveSettings();
+    }));
   }
+  // Feature: pane locking
   togglePins() {
     if (!this.settings.lockSidebar) {
       this.removePins();
@@ -205,11 +265,47 @@ var AutoHideSettingTab = class extends import_obsidian.PluginSettingTab {
       this.plugin.settings.expandSidebar_onClickNoteTitle = value;
       yield this.plugin.saveSettings();
     })));
+    new import_obsidian.Setting(containerEl).setName("Expand the left sidebar with a click near the left edge").setDesc("Click in the note area close to the left edge to expand the left sidebar.").addToggle((toggle) => toggle.setValue(this.plugin.settings.expandSidebar_onClickLeftEdge).onChange((value) => __async(this, null, function* () {
+      this.plugin.settings.expandSidebar_onClickLeftEdge = value;
+      yield this.plugin.saveSettings();
+    })));
+    new import_obsidian.Setting(containerEl).setName("Left-edge click distance (px)").setDesc("Maximum distance from the left edge of the editor area, in pixels.").addText((text) => {
+      text.inputEl.type = "number";
+      text.setValue(String(this.plugin.settings.leftEdgeClickDistance)).onChange((value) => __async(this, null, function* () {
+        const distance = Number(value);
+        if (!Number.isFinite(distance) || distance < 0) {
+          return;
+        }
+        this.plugin.settings.leftEdgeClickDistance = distance;
+        yield this.plugin.saveSettings();
+      }));
+    });
+    new import_obsidian.Setting(containerEl).setName("Expand the right sidebar with a click near the right edge").setDesc("Click in the note area close to the right edge to expand the right sidebar.").addToggle((toggle) => toggle.setValue(this.plugin.settings.expandSidebar_onClickRightEdge).onChange((value) => __async(this, null, function* () {
+      this.plugin.settings.expandSidebar_onClickRightEdge = value;
+      yield this.plugin.saveSettings();
+    })));
+    new import_obsidian.Setting(containerEl).setName("Right-edge click distance (px)").setDesc("Maximum distance from the right edge of the editor area, in pixels.").addText((text) => {
+      text.inputEl.type = "number";
+      text.setValue(String(this.plugin.settings.rightEdgeClickDistance)).onChange((value) => __async(this, null, function* () {
+        const distance = Number(value);
+        if (!Number.isFinite(distance) || distance < 0) {
+          return;
+        }
+        this.plugin.settings.rightEdgeClickDistance = distance;
+        yield this.plugin.saveSettings();
+      }));
+    });
     containerEl.createEl("h4", { text: "EXPERIMENTAL!" });
     new import_obsidian.Setting(containerEl).setName("Lock sidebar collapse").setDesc("Add a pin that can temporarily lock the sidebar collapse.").addToggle((toggle) => toggle.setValue(this.plugin.settings.lockSidebar).onChange((value) => __async(this, null, function* () {
       this.plugin.settings.lockSidebar = value;
       yield this.plugin.saveSettings();
       this.plugin.togglePins();
     })));
+    new import_obsidian.Setting(containerEl).setName("Lock sidebar with a double-click").setDesc("Double-click inside a sidebar to temporarily lock the sidebar collapse. Double-click again to unlock it.").addToggle((toggle) => toggle.setValue(this.plugin.settings.lockSidebar_onDoubleClick).onChange((value) => __async(this, null, function* () {
+      this.plugin.settings.lockSidebar_onDoubleClick = value;
+      yield this.plugin.saveSettings();
+    })));
   }
 };
+
+/* nosourcemap */
