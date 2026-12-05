@@ -12,20 +12,41 @@
 }
 
 /* Codeblock background colors */
-.codeblock-customizer .markdown-rendered pre.codeblock-customizer-pre,
-.codeblock-customizer .markdown-source-view .HyperMD-codeblock.codeblock-customizer-line {
+body.codeblock-customizer .markdown-rendered pre.codeblock-customizer-pre,
+body.codeblock-customizer .markdown-source-view .HyperMD-codeblock.codeblock-customizer-line {
   background-color: var(--codeblock-background-color, var(--codeblock-customizer-codeblock-background-color));
 }
-.codeblock-customizer pre.codeblock-customizer-pre::before,
-.codeblock-customizer pre.codeblock-customizer-pre::after {
+body.codeblock-customizer pre.codeblock-customizer-pre::before,
+body.codeblock-customizer pre.codeblock-customizer-pre::after {
   content: none !important;
 }
-.codeblock-customizer .markdown-source-view .HyperMD-codeblock[class*=codeblock-customizer-line]::before {
+body.codeblock-customizer .markdown-source-view .HyperMD-codeblock[class*=codeblock-customizer-line]::before {
   content: none !important;
 }
 
 .markdown-source-view.mod-cm6 .code-block-flair {
   display: inline-block !important;
+}
+
+/* HTML code blocks (<pre><code>) in the editor. Obsidian formats their lines as HTML, not as code */
+.markdown-source-view.mod-cm6 .cm-line.codeblock-customizer-html-line {
+  font-family: var(--font-monospace);
+  font-size: var(--code-size);
+}
+
+/* HTML code blocks rendered by Obsidian in live preview */
+.markdown-source-view.mod-cm6 .cm-embed-block.codeblock-customizer-html-embed {
+  /* stylelint-disable-next-line plugin/use-defensive-css -- cancels Obsidian's hover shadow wherever Obsidian applies it. This way it isn't limited to @media (hover: hover) */
+}
+.markdown-source-view.mod-cm6 .cm-embed-block.codeblock-customizer-html-embed:hover {
+  box-shadow: none !important;
+}
+.markdown-source-view.mod-cm6 .cm-embed-block.codeblock-customizer-html-embed .edit-block-button {
+  display: none;
+}
+
+.markdown-source-view.mod-cm6 pre.codeblock-customizer-html-pending {
+  visibility: hidden;
 }
 
 /* Indentation lines */
@@ -365,7 +386,6 @@ body.codeblock-customizer-style-codeblock-border-left .codeblock-customizer-head
   position: absolute;
   top: 0;
   right: 0;
-  display: block;
   display: none;
   height: 100%;
   /* padding-right: 5px; */
@@ -805,7 +825,7 @@ body.codeblock-customizer-style-codeblock-border-left .codeblock-customizer-head
 
 /* ln */
 .codeblock-customizer .markdown-source-view .HyperMD-codeblock:has(.codeblock-customizer-line-number-specific) .codeblock-customizer-annotation-icon {
-  left: calc(var(--gutter-padding, var(--gutter-width, 0px)) + 2px);
+  left: calc(var(--gutter-padding, var(--gutter-width, var(--line-number-gutter-width))) + 2px);
 }
 
 /* popup tooltip */
@@ -826,11 +846,14 @@ body.codeblock-customizer-style-codeblock-border-left .codeblock-customizer-head
   line-height: 1.5;
   opacity: 0;
   transform: scale(0.95);
-  transition: opacity 150ms ease-in-out, transform 150ms ease-in-out;
+  /* stylelint-disable-next-line plugin/no-low-performance-animation-properties -- visibility flips to hidden only after the fade-out. This way the tooltip fades out and the hidden one can't catch the mouse */
+  transition: opacity 150ms ease-in-out, transform 150ms ease-in-out, visibility 150ms;
+  visibility: hidden;
 }
 .codeblock-customizer-annotation-tooltip.is-visible {
   opacity: 1;
   transform: scale(1);
+  visibility: visible;
 }
 
 .codeblock-customizer-popup-header {
@@ -963,6 +986,10 @@ pre.codeblock-customizer-pre.codeblock-customizer-codeblock-semi-collapsed .code
   display: none;
 }
 
+.codeblock-customizer-edit-button-hidden {
+  display: none !important;
+}
+
 /* output separator widget */
 .has-output-separator {
   position: relative;
@@ -1039,6 +1066,10 @@ pre.codeblock-customizer-pre.codeblock-customizer-codeblock-semi-collapsed .code
 
 .codeblock-customizer-line-number-hide {
   display: none;
+}
+
+.codeblock-customizer-gutter-sized {
+  box-sizing: content-box !important;
 }
 
 .markdown-rendered .codeblock-customizer-pre > code > div:first-child > .codeblock-customizer-line-number, .markdown-rendered .codeblock-customizer-pre > code > div:first-child > .codeblock-customizer-line-number-specific, .markdown-rendered .codeblock-customizer-pre > code > .codeblock-customizer-lines-below-collapsed > .codeblock-customizer-line-number, .markdown-rendered .codeblock-customizer-pre > code > .codeblock-customizer-lines-below-collapsed > .codeblock-customizer-line-number-specific {
@@ -1382,6 +1413,32 @@ pre.codeblock-customizer-pre.codeblock-customizer-codeblock-semi-collapsed .code
   overflow-y: hidden;
 }
 
+/* expand - reading mode */
+.is-readable-line-width .codeblock-customizer-pre-parent.codeblock-customizer-expand {
+  --line-width: var(--cbc-expand-width, 100%);
+  --max-width: none;
+  --content-margin: var(--cbc-expand-margin, 0) 0;
+  width: var(--cbc-expand-width, 100%);
+  max-width: unset;
+  margin-left: var(--cbc-expand-margin, 0);
+}
+
+/* expand - editing mode */
+.is-readable-line-width .cm-editor.codeblock-customizer-has-expand .cm-sizer,
+.is-readable-line-width .cm-editor.codeblock-customizer-has-expand .cm-contentContainer,
+.is-readable-line-width .cm-editor.codeblock-customizer-has-expand .cm-content {
+  max-width: unset !important;
+}
+.is-readable-line-width .cm-editor.codeblock-customizer-has-expand .cm-content > *:not(.codeblock-customizer-expand) {
+  max-width: var(--file-line-width) !important;
+  margin-inline: auto !important;
+}
+.is-readable-line-width .cm-editor.codeblock-customizer-has-expand .cm-content > .codeblock-customizer-expand {
+  --line-width: calc(100% - 2 * var(--file-margins-x, 0px));
+  --max-width: none;
+  --content-margin: auto;
+}
+
 /* Prevent Line Wraps */
 .HyperMD-codeblock:has(> .cm-widgetBuffer):not(.codeblock-customizer-nowrap) {
   white-space: nowrap;
@@ -1418,11 +1475,17 @@ pre.codeblock-customizer-pre.codeblock-customizer-codeblock-semi-collapsed .code
   position: relative;
   padding-bottom: 1.5em;
 }
+.codeblock-customizer .markdown-source-view [class*=codeblock-customizer-line].codeblock-customizer-expand {
+  max-width: unset;
+  margin-inline: 0;
+}
 .codeblock-customizer .markdown-source-view [class*=codeblock-customizer-line].codeblock-customizer-nowrap {
   padding-left: 0 !important;
   overflow-wrap: normal !important;
   overflow-x: auto;
   overscroll-behavior-x: contain;
+  /* ::-webkit-scrollbar is ignored when scrollbar-color/width is set (Obsidian sets it on body) */
+  scrollbar-width: none;
   white-space: pre !important;
   word-wrap: normal;
 }
@@ -1629,8 +1692,7 @@ body.codeblock-customizer .markdown-source-view :not(pre.codeblock-customizer-pr
 }
 
 /* hide scrollbar when code block is collapsed/semi-collapsed */
-.codeblock-customizer-header-container-specific.collapsed ~ .codeblock-customizer-scrollbar,
-.codeblock-customizer-header-container-specific.semi-collapsed ~ .codeblock-customizer-scrollbar {
+.codeblock-customizer-scrollbar:not(.HyperMD-codeblock + .codeblock-customizer-scrollbar) {
   display: none;
 }
 
@@ -1646,7 +1708,9 @@ body.codeblock-customizer .markdown-source-view :not(pre.codeblock-customizer-pr
   height: 12px;
   background-color: var(--codeblock-background-color, var(--codeblock-customizer-codeblock-background-color));
   cursor: default;
-  overscroll-behavior: contain;
+  overscroll-behavior-x: contain;
+  /* reset scrollbar-color inherited from body, otherwise ::-webkit-scrollbar is ignored (overlay scrollbar on macOS) */
+  scrollbar-color: auto;
 }
 .codeblock-customizer-scrollbar::-webkit-scrollbar {
   display: block;
@@ -1658,6 +1722,27 @@ body.codeblock-customizer .markdown-source-view :not(pre.codeblock-customizer-pr
 }
 .codeblock-customizer-scrollbar::-webkit-scrollbar-track {
   background: transparent;
+}
+
+.codeblock-customizer-print-avoid-break {
+  page-break-inside: avoid;
+}
+
+.codeblock-customizer-grouped-block-hidden {
+  display: none !important;
+}
+
+.codeblock-customizer-snapshot-offscreen {
+  position: absolute;
+  top: -9999px;
+  left: -9999px;
+}
+.codeblock-customizer-snapshot-offscreen .codeblock-customizer-nowrap {
+  overflow-x: hidden !important;
+}
+
+.codeblock-customizer-snapshot-restore-tab-padding {
+  padding-right: var(--header-spacing) !important;
 }
 
 /* Inline code editor */
@@ -1685,7 +1770,18 @@ body.codeblock-customizer .markdown-source-view :not(pre.codeblock-customizer-pr
   margin-right: 0 !important;
   margin-left: 0 !important;
 }
-.cm-s-obsidian span.codeblock-customizer-inline-code-icon-container ~ span.cm-inline-code:not(.cm-formatting-code) {
+.cm-s-obsidian span.codeblock-customizer-inline-code-icon-container + span.cm-inline-code:not(.cm-formatting-code),
+.cm-s-obsidian span.codeblock-customizer-inline-code-icon-container + img.cm-widgetBuffer + span.cm-inline-code:not(.cm-formatting-code) {
+  padding-left: 0 !important;
+  border-radius: 0 var(--border-radius) var(--border-radius) 0 !important;
+  margin-left: 0 !important;
+}
+.cm-s-obsidian span.codeblock-customizer-inline-code-icon-container.codeblock-customizer-html-inline-code-icon {
+  padding-right: 0 !important;
+  border-radius: var(--border-radius) 0 0 var(--border-radius) !important;
+  margin-right: 0 !important;
+}
+.cm-s-obsidian span.cm-inline-code.codeblock-customizer-html-inline-code-after-icon {
   padding-left: 0 !important;
   border-radius: 0 var(--border-radius) var(--border-radius) 0 !important;
   margin-left: 0 !important;
@@ -1708,15 +1804,17 @@ body.codeblock-customizer-show-inline-code-icons .cm-s-obsidian span.codeblock-c
 
 /* inline code icon container */
 body.codeblock-customizer-show-inline-code-icons .cm-s-obsidian span.codeblock-customizer-inline-code-icon-container,
-.codeblock-customizer.codeblock-customizer-show-inline-code-icons .markdown-rendered code.codeblock-customizer-inline-code:has(.codeblock-customizer-inline-icon-wrapper) {
+.codeblock-customizer.codeblock-customizer-show-inline-code-icons :is(.markdown-rendered, .markdown-source-view) code.codeblock-customizer-inline-code:has(.codeblock-customizer-inline-icon-wrapper) {
   padding-left: 0 !important;
 }
 
 body:not(.codeblock-customizer-show-inline-code-icons) span.codeblock-customizer-inline-code-icon-container,
-body:not(.codeblock-customizer-show-inline-code-icons) .markdown-rendered code .codeblock-customizer-inline-icon-wrapper {
+body:not(.codeblock-customizer-show-inline-code-icons) :is(.markdown-rendered, .markdown-source-view) code .codeblock-customizer-inline-icon-wrapper {
   display: none;
 }
-body:not(.codeblock-customizer-show-inline-code-icons) div.cm-line span.codeblock-customizer-inline-code-icon-container.cm-inline-code ~ span.cm-inline-code {
+body:not(.codeblock-customizer-show-inline-code-icons) div.cm-line span.codeblock-customizer-inline-code-icon-container.cm-inline-code + span.cm-inline-code,
+body:not(.codeblock-customizer-show-inline-code-icons) div.cm-line span.codeblock-customizer-inline-code-icon-container.cm-inline-code + img.cm-widgetBuffer + span.cm-inline-code,
+body:not(.codeblock-customizer-show-inline-code-icons) div.cm-line span.cm-inline-code.codeblock-customizer-html-inline-code-after-icon {
   padding-left: var(--inline-code-padding-horizontal) !important;
   border-radius: var(--border-radius) var(--border-radius) var(--border-radius) var(--border-radius) !important;
 }
@@ -1733,15 +1831,18 @@ body:not(.codeblock-customizer-show-inline-code-icons) div.cm-line span.codebloc
   font-size: inherit !important;
 }
 
-/* Inline code reading view */
-.codeblock-customizer.codeblock-customizer-style-inline-code .markdown-rendered :not(pre) > code.codeblock-customizer-inline-code {
+/* Inline code reading view (and inline HTML <code> elements in live preview) */
+.codeblock-customizer :is(.markdown-rendered, .markdown-source-view) :not(pre) > code.codeblock-customizer-inline-code {
   padding: var(--inline-code-padding-vertical) var(--inline-code-padding-horizontal) !important;
   border-radius: var(--border-radius) !important;
   margin: 0 !important;
-  background-color: var(--codeblock-customizer-inline-code-background-color);
-  color: var(--codeblock-customizer-inline-code-text-color);
   font-family: var(--font-monospace);
   font-size: var(--code-size);
+}
+
+.codeblock-customizer.codeblock-customizer-style-inline-code :is(.markdown-rendered, .markdown-source-view) :not(pre) > code.codeblock-customizer-inline-code {
+  background-color: var(--codeblock-customizer-inline-code-background-color);
+  color: var(--codeblock-customizer-inline-code-text-color);
 }
 
 /* Icons */
@@ -2370,8 +2471,32 @@ body.codeblock-customizer-collapseIconRight .codeblock-customizer-header-collaps
   display: none;
 }
 
-.codeblock-customizer-setting-hidden {
+.codeblock-customizer-setting-hidden,
+.cbc-search-hidden {
   display: none !important;
+}
+
+.codeblock-customizer-setting-warning {
+  margin-top: 4px;
+  color: var(--text-error);
+  font-weight: bold;
+}
+
+.codeblock-customizer-syntax-theme-note {
+  padding: 8px;
+  border-radius: 4px;
+  margin-bottom: 12px;
+  color: var(--text-error);
+}
+
+.codeblock-customizer-syntax-lang-desc {
+  margin-bottom: 8px;
+}
+
+.codeblock-customizer-syntax-editor-header {
+  margin-top: 12px;
+  margin-bottom: 4px;
+  font-weight: bold;
 }
 
 .codeblock-customizer-settingspage .setting-item .is-disabled,
@@ -2472,6 +2597,49 @@ body.codeblock-customizer-collapseIconRight .codeblock-customizer-header-collaps
     transform: translateY(0);
   }
 }
+/* alternative highlight color collapsible */
+.codeblock-customizer-alt-highlight-header {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  padding: 4px 0;
+  cursor: pointer;
+  gap: 8px;
+}
+.codeblock-customizer-alt-highlight-header::before {
+  display: inline-block;
+  flex-shrink: 0;
+  margin-top: 2px;
+  content: "▶";
+  font-size: 0.8em;
+  /* stylelint-disable-next-line plugin/no-low-performance-animation-properties */
+  transition: transform 0.2s ease-in-out;
+}
+
+.codeblock-customizer-alt-highlight-entry.is-open .codeblock-customizer-alt-highlight-header::before {
+  transform: rotate(90deg);
+}
+
+.codeblock-customizer-alt-highlight-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.codeblock-customizer-alt-highlight-name {
+  font-weight: bold;
+}
+
+.codeblock-customizer-alt-highlight-desc {
+  padding-top: 3px;
+  color: var(--text-muted);
+  font-size: 0.85em;
+  font-weight: normal;
+}
+
+.codeblock-customizer-alt-highlight-content {
+  padding-top: 8px;
+}
+
 /* Settings page - settings groups */
 .settings-group {
   padding: 12px;
@@ -2567,6 +2735,9 @@ body.codeblock-customizer-collapseIconRight .codeblock-customizer-header-collaps
   margin-top: 0;
   margin-bottom: 1em;
 }
+.cb-settings-section h3.cbc-search-clickable {
+  cursor: pointer;
+}
 
 .codeblock-customizer-readme-link {
   display: flex;
@@ -2650,7 +2821,8 @@ pre.codeblock-customizer-pre .cbc-line-num {
   overflow: hidden;
   padding: unset !important;
   overflow-x: auto !important;
-  overscroll-behavior: contain;
+  /* x axis only: contain on the y axis stops the page from scrolling */
+  overscroll-behavior-x: contain;
   /* vertical scroll bar appears on header */
 }
 
@@ -2763,6 +2935,12 @@ pre.codeblock-customizer-pre .cbc-line-num {
   color: var(--codeblock-customizer-frontmatter-comment-color);
 }
 
+/* disable all editor syntax highlighting */
+body.codeblock-customizer-disable-editor-syntax-highlight .markdown-source-view .cm-line [class*=cm-],
+body.codeblock-customizer-disable-editor-syntax-highlight .markdown-source-view .cm-line span.token {
+  color: inherit !important;
+}
+
 /* undo CodeMirrors color assignment */
 .markdown-source-view .cbc-prism [class*=cm-] {
   color: inherit !important;
@@ -2773,38 +2951,16 @@ pre.codeblock-customizer-pre .cbc-line-num {
   color: inherit !important;
 }
 
-/* @use '../../node_modules/@simonwep/pickr/src/scss/themes/nano'; */
-/* pickr start */
-.pcr-app .pcr-swatches > button {
-  padding: 0;
-}
-
-/*! Pickr 1.9.1 MIT | https://github.com/Simonwep/pickr */
 .pickr {
   position: relative;
   overflow: visible;
   transform: translateY(0);
 }
-
 .pickr * {
   box-sizing: border-box;
   outline: none;
   border: none;
-  appearance: none;
   -webkit-appearance: none;
-}
-
-.pickr .pcr-button {
-  position: relative;
-  height: 2em;
-  width: 2em;
-  padding: 0.5em;
-  cursor: pointer;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Roboto", "Helvetica Neue", Arial, sans-serif;
-  border-radius: 0.15em;
-  background: url('data:image/svg+xml;utf8, <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 50 50" stroke="%2342445A" stroke-width="5px" stroke-linecap="round"><path d="M45,45L5,5"></path><path d="M45,5L5,45"></path></svg>') no-repeat center;
-  background-size: 0;
-  transition: all 0.3s;
 }
 
 .pickr .pcr-button::before {
@@ -2819,11 +2975,21 @@ pre.codeblock-customizer-pre .cbc-line-num {
   border-radius: 0.15em;
   z-index: -1;
 }
-
+.pickr .pcr-button {
+  position: relative;
+  height: 2em;
+  width: 2em;
+  padding: 0.5em;
+  cursor: pointer;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Roboto", "Helvetica Neue", Arial, sans-serif;
+  border-radius: 0.15em;
+  background: url('data:image/svg+xml;utf8, <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 50 50" stroke="%2342445A" stroke-width="5px" stroke-linecap="round"><path d="M45,45L5,5"></path><path d="M45,5L5,45"></path></svg>') no-repeat center;
+  background-size: 0;
+  transition: all 0.3s;
+}
 .pickr .pcr-button::before {
   z-index: initial;
 }
-
 .pickr .pcr-button::after {
   position: absolute;
   content: "";
@@ -2835,40 +3001,45 @@ pre.codeblock-customizer-pre .cbc-line-num {
   background: var(--pcr-color);
   border-radius: 0.15em;
 }
-
 .pickr .pcr-button.clear {
   background-size: 70%;
 }
-
 .pickr .pcr-button.clear::before {
   opacity: 0;
 }
-
 .pickr .pcr-button.clear:focus {
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.85), 0 0 0 3px var(--pcr-color);
 }
-
 .pickr .pcr-button.disabled {
   cursor: not-allowed;
 }
 
-.pickr *, .pcr-app * {
+.pickr *,
+.pcr-app * {
   box-sizing: border-box;
   outline: none;
   border: none;
-  appearance: none;
   -webkit-appearance: none;
 }
-
-.pickr input:focus, .pickr input.pcr-active, .pickr button:focus, .pickr button.pcr-active, .pcr-app input:focus, .pcr-app input.pcr-active, .pcr-app button:focus, .pcr-app button.pcr-active {
+.pickr input:focus, .pickr input.pcr-active,
+.pickr button:focus,
+.pickr button.pcr-active,
+.pcr-app input:focus,
+.pcr-app input.pcr-active,
+.pcr-app button:focus,
+.pcr-app button.pcr-active {
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.85), 0 0 0 3px var(--pcr-color);
 }
-
-.pickr .pcr-palette, .pickr .pcr-slider, .pcr-app .pcr-palette, .pcr-app .pcr-slider {
+.pickr .pcr-palette,
+.pickr .pcr-slider,
+.pcr-app .pcr-palette,
+.pcr-app .pcr-slider {
   transition: box-shadow 0.3s;
 }
-
-.pickr .pcr-palette:focus, .pickr .pcr-slider:focus, .pcr-app .pcr-palette:focus, .pcr-app .pcr-slider:focus {
+.pickr .pcr-palette:focus,
+.pickr .pcr-slider:focus,
+.pcr-app .pcr-palette:focus,
+.pcr-app .pcr-slider:focus {
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.85), 0 0 0 3px rgba(0, 0, 0, 0.25);
 }
 
@@ -2887,29 +3058,37 @@ pre.codeblock-customizer-pre .cbc-line-num {
   left: 0;
   top: 0;
 }
-
 .pcr-app.visible {
   transition: opacity 0.3s;
   visibility: visible;
   opacity: 1;
 }
-
 .pcr-app .pcr-swatches {
   display: flex;
   flex-wrap: wrap;
   margin-top: 0.75em;
 }
-
 .pcr-app .pcr-swatches.pcr-last {
   margin: 0;
 }
-
 @supports (display: grid) {
   .pcr-app .pcr-swatches {
     display: grid;
     align-items: center;
     grid-template-columns: repeat(auto-fit, 1.75em);
   }
+}
+.pcr-app .pcr-swatches > button::before {
+  position: absolute;
+  content: "";
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  background: url('data:image/svg+xml;utf8, <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 2"><path fill="white" d="M1,0H2V1H1V0ZM0,1H1V2H0V1Z"/><path fill="gray" d="M0,0H1V1H0V0ZM1,1H2V2H1V1Z"/></svg>');
+  background-size: 6px;
+  border-radius: 0.15em;
+  z-index: -1;
 }
 .pcr-app .pcr-swatches > button {
   font-size: 1em;
@@ -2923,23 +3102,9 @@ pre.codeblock-customizer-pre .cbc-line-num {
   justify-self: center;
   transition: all 0.15s;
   overflow: hidden;
-  background: rgba(0, 0, 0, 0);
+  background: transparent;
   z-index: 1;
 }
-
-.pcr-app .pcr-swatches > button::before {
-  position: absolute;
-  content: "";
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  background: url('data:image/svg+xml;utf8, <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 2"><path fill="white" d="M1,0H2V1H1V0ZM0,1H1V2H0V1Z"/><path fill="gray" d="M0,0H1V1H0V0ZM1,1H2V2H1V1Z"/></svg>');
-  background-size: 6px;
-  border-radius: 0.15em;
-  z-index: -1;
-}
-
 .pcr-app .pcr-swatches > button::after {
   content: "";
   position: absolute;
@@ -2952,26 +3117,21 @@ pre.codeblock-customizer-pre .cbc-line-num {
   border-radius: 0.15em;
   box-sizing: border-box;
 }
-
 .pcr-app .pcr-swatches > button:hover {
   filter: brightness(1.05);
 }
-
 .pcr-app .pcr-swatches > button:not(.pcr-active) {
   box-shadow: none;
 }
-
 .pcr-app .pcr-interaction {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   margin: 0 -0.2em 0 -0.2em;
 }
-
 .pcr-app .pcr-interaction > * {
   margin: 0 0.2em;
 }
-
 .pcr-app .pcr-interaction input {
   letter-spacing: 0.07em;
   font-size: 0.75em;
@@ -2984,15 +3144,12 @@ pre.codeblock-customizer-pre .cbc-line-num {
   padding: 0.45em 0.5em;
   margin-top: 0.75em;
 }
-
 .pcr-app .pcr-interaction input:hover {
   filter: brightness(0.975);
 }
-
 .pcr-app .pcr-interaction input:focus {
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.85), 0 0 0 3px rgba(66, 133, 244, 0.75);
 }
-
 .pcr-app .pcr-interaction .pcr-result {
   color: #75797e;
   text-align: left;
@@ -3003,88 +3160,75 @@ pre.codeblock-customizer-pre .cbc-line-num {
   background: #f1f3f4;
   cursor: text;
 }
-
-.pcr-app .pcr-interaction .pcr-result::-moz-selection {
-  background: #4285f4;
-  color: #fff;
-}
-
 .pcr-app .pcr-interaction .pcr-result::selection {
   background: #4285f4;
   color: #fff;
 }
-
 .pcr-app .pcr-interaction .pcr-type.active {
   color: #fff;
   background: #4285f4;
 }
-
-.pcr-app .pcr-interaction .pcr-save, .pcr-app .pcr-interaction .pcr-cancel, .pcr-app .pcr-interaction .pcr-clear {
+.pcr-app .pcr-interaction .pcr-save,
+.pcr-app .pcr-interaction .pcr-cancel,
+.pcr-app .pcr-interaction .pcr-clear {
   color: #fff;
   width: auto;
 }
-
-.pcr-app .pcr-interaction .pcr-save, .pcr-app .pcr-interaction .pcr-cancel, .pcr-app .pcr-interaction .pcr-clear {
+.pcr-app .pcr-interaction .pcr-save,
+.pcr-app .pcr-interaction .pcr-cancel,
+.pcr-app .pcr-interaction .pcr-clear {
   color: #fff;
 }
-
-.pcr-app .pcr-interaction .pcr-save:hover, .pcr-app .pcr-interaction .pcr-cancel:hover, .pcr-app .pcr-interaction .pcr-clear:hover {
+.pcr-app .pcr-interaction .pcr-save:hover,
+.pcr-app .pcr-interaction .pcr-cancel:hover,
+.pcr-app .pcr-interaction .pcr-clear:hover {
   filter: brightness(0.925);
 }
-
 .pcr-app .pcr-interaction .pcr-save {
   background: #4285f4;
 }
-
-.pcr-app .pcr-interaction .pcr-clear, .pcr-app .pcr-interaction .pcr-cancel {
+.pcr-app .pcr-interaction .pcr-clear,
+.pcr-app .pcr-interaction .pcr-cancel {
   background: #f44250;
 }
-
-.pcr-app .pcr-interaction .pcr-clear:focus, .pcr-app .pcr-interaction .pcr-cancel:focus {
+.pcr-app .pcr-interaction .pcr-clear:focus,
+.pcr-app .pcr-interaction .pcr-cancel:focus {
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.85), 0 0 0 3px rgba(244, 66, 80, 0.75);
 }
-
 .pcr-app .pcr-selection .pcr-picker {
   position: absolute;
   height: 18px;
   width: 18px;
   border: 2px solid #fff;
   border-radius: 100%;
-  -webkit-user-select: none;
-  -moz-user-select: none;
   user-select: none;
 }
-
-.pcr-app .pcr-selection .pcr-color-palette, .pcr-app .pcr-selection .pcr-color-chooser, .pcr-app .pcr-selection .pcr-color-opacity {
+.pcr-app .pcr-selection .pcr-color-palette,
+.pcr-app .pcr-selection .pcr-color-chooser,
+.pcr-app .pcr-selection .pcr-color-opacity {
   position: relative;
-  -webkit-user-select: none;
-  -moz-user-select: none;
   user-select: none;
   display: flex;
   flex-direction: column;
   cursor: grab;
-  cursor: -webkit-grab;
 }
-
-.pcr-app .pcr-selection .pcr-color-palette:active, .pcr-app .pcr-selection .pcr-color-chooser:active, .pcr-app .pcr-selection .pcr-color-opacity:active {
+.pcr-app .pcr-selection .pcr-color-palette:active,
+.pcr-app .pcr-selection .pcr-color-chooser:active,
+.pcr-app .pcr-selection .pcr-color-opacity:active {
   cursor: grabbing;
-  cursor: -webkit-grabbing;
 }
 
 .pcr-app[data-theme=nano] {
   width: 14.25em;
   max-width: 95vw;
 }
-
 .pcr-app[data-theme=nano] .pcr-swatches {
   margin-top: 0.6em;
   padding: 0 0.6em;
 }
-
 .pcr-app[data-theme=nano] .pcr-interaction {
   padding: 0 0.6em 0.6em 0.6em;
 }
-
 .pcr-app[data-theme=nano] .pcr-selection {
   display: grid;
   grid-gap: 0.6em;
@@ -3095,7 +3239,6 @@ pre.codeblock-customizer-pre .cbc-line-num {
   width: 100%;
   align-self: flex-start;
 }
-
 .pcr-app[data-theme=nano] .pcr-selection .pcr-color-preview {
   grid-area: 2/1/4/1;
   height: 100%;
@@ -3105,20 +3248,9 @@ pre.codeblock-customizer-pre .cbc-line-num {
   justify-content: center;
   margin-left: 0.6em;
 }
-
 .pcr-app[data-theme=nano] .pcr-selection .pcr-color-preview .pcr-last-color {
   display: none;
 }
-
-.pcr-app[data-theme=nano] .pcr-selection .pcr-color-preview .pcr-current-color {
-  position: relative;
-  background: var(--pcr-color);
-  width: 2em;
-  height: 2em;
-  border-radius: 50em;
-  overflow: hidden;
-}
-
 .pcr-app[data-theme=nano] .pcr-selection .pcr-color-preview .pcr-current-color::before {
   position: absolute;
   content: "";
@@ -3131,20 +3263,23 @@ pre.codeblock-customizer-pre .cbc-line-num {
   border-radius: 0.15em;
   z-index: -1;
 }
-
+.pcr-app[data-theme=nano] .pcr-selection .pcr-color-preview .pcr-current-color {
+  position: relative;
+  background: var(--pcr-color);
+  width: 2em;
+  height: 2em;
+  border-radius: 50em;
+  overflow: hidden;
+}
 .pcr-app[data-theme=nano] .pcr-selection .pcr-color-palette {
   grid-area: 1/1/2/3;
   width: 100%;
   height: 100%;
   z-index: 1;
 }
-
 .pcr-app[data-theme=nano] .pcr-selection .pcr-color-palette .pcr-palette {
   border-radius: 0.15em;
-  width: 100%;
-  height: 100%;
 }
-
 .pcr-app[data-theme=nano] .pcr-selection .pcr-color-palette .pcr-palette::before {
   position: absolute;
   content: "";
@@ -3157,37 +3292,42 @@ pre.codeblock-customizer-pre .cbc-line-num {
   border-radius: 0.15em;
   z-index: -1;
 }
-
+.pcr-app[data-theme=nano] .pcr-selection .pcr-color-palette .pcr-palette {
+  width: 100%;
+  height: 100%;
+}
 .pcr-app[data-theme=nano] .pcr-selection .pcr-color-chooser {
   grid-area: 2/2/2/2;
 }
-
 .pcr-app[data-theme=nano] .pcr-selection .pcr-color-opacity {
   grid-area: 3/2/3/2;
 }
-
-.pcr-app[data-theme=nano] .pcr-selection .pcr-color-chooser, .pcr-app[data-theme=nano] .pcr-selection .pcr-color-opacity {
+.pcr-app[data-theme=nano] .pcr-selection .pcr-color-chooser,
+.pcr-app[data-theme=nano] .pcr-selection .pcr-color-opacity {
   height: 0.5em;
   margin: 0 0.6em;
 }
-
-.pcr-app[data-theme=nano] .pcr-selection .pcr-color-chooser .pcr-picker, .pcr-app[data-theme=nano] .pcr-selection .pcr-color-opacity .pcr-picker {
+.pcr-app[data-theme=nano] .pcr-selection .pcr-color-chooser .pcr-picker,
+.pcr-app[data-theme=nano] .pcr-selection .pcr-color-opacity .pcr-picker {
   top: 50%;
   transform: translateY(-50%);
 }
-
-.pcr-app[data-theme=nano] .pcr-selection .pcr-color-chooser .pcr-slider, .pcr-app[data-theme=nano] .pcr-selection .pcr-color-opacity .pcr-slider {
+.pcr-app[data-theme=nano] .pcr-selection .pcr-color-chooser .pcr-slider,
+.pcr-app[data-theme=nano] .pcr-selection .pcr-color-opacity .pcr-slider {
   flex-grow: 1;
   border-radius: 50em;
 }
-
 .pcr-app[data-theme=nano] .pcr-selection .pcr-color-chooser .pcr-slider {
   background: linear-gradient(to right, hsl(0, 100%, 50%), hsl(60, 100%, 50%), hsl(120, 100%, 50%), hsl(180, 100%, 50%), hsl(240, 100%, 50%), hsl(300, 100%, 50%), hsl(0, 100%, 50%));
 }
-
 .pcr-app[data-theme=nano] .pcr-selection .pcr-color-opacity .pcr-slider {
   background: linear-gradient(to right, transparent, black), url('data:image/svg+xml;utf8, <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 2"><path fill="white" d="M1,0H2V1H1V0ZM0,1H1V2H0V1Z"/><path fill="gray" d="M0,0H1V1H0V0ZM1,1H2V2H1V1Z"/></svg>');
   background-size: 100%, 0.25em;
+}
+
+/* pickr start */
+.pcr-app .pcr-swatches > button {
+  padding: 0;
 }
 
 .codeblock-customizer-settingspage .detailpage .pickr {

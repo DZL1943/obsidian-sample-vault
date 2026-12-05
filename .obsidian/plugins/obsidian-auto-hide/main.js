@@ -48,6 +48,7 @@ __export(main_exports, {
 });
 module.exports = __toCommonJS(main_exports);
 var import_obsidian = require("obsidian");
+var DRAG_MOVE_THRESHOLD_PX = 5;
 var DEFAULT_SETTINGS = {
   expandSidebar_onClickRibbon: false,
   expandSidebar_onClickNoteTitle: false,
@@ -105,6 +106,7 @@ var AutoHidePlugin = class extends import_obsidian.Plugin {
     this.rightRibbonEl = this.app.workspace.rightRibbon.containerEl;
   }
   registerEvents() {
+    const handleEdgeClick = this.createEdgeClickHandler();
     this.registerDomEvent(this.app.workspace.containerEl, "click", (evt) => {
       if (!this.rootSplitEl.contains(evt.target)) {
         return;
@@ -123,6 +125,9 @@ var AutoHidePlugin = class extends import_obsidian.Plugin {
         return;
       }
       if (evt.target.classList.contains("view-header-breadcrumb")) {
+        return;
+      }
+      if (handleEdgeClick(evt)) {
         return;
       }
       if (evt.target.classList.contains("view-header-title") && this.settings.expandSidebar_onClickNoteTitle) {
@@ -150,43 +155,7 @@ var AutoHidePlugin = class extends import_obsidian.Plugin {
         }
       }
     });
-    this.registerDomEvent(this.app.workspace.containerEl, "click", (evt) => {
-      if (!this.settings.expandSidebar_onClickLeftEdge) {
-        return;
-      }
-      const viewContent = evt.target.closest(".view-content");
-      if (viewContent == null || !this.rootSplitEl.contains(viewContent)) {
-        return;
-      }
-      if (this.leftSplit.collapsed == false) {
-        return;
-      }
-      const rootRect = this.rootSplitEl.getBoundingClientRect();
-      const distanceFromLeftEdge = evt.clientX - rootRect.left;
-      if (distanceFromLeftEdge < 0 || distanceFromLeftEdge > this.settings.leftEdgeClickDistance) {
-        return;
-      }
-      this.leftSplit.expand();
-    });
-    this.registerDomEvent(this.app.workspace.containerEl, "click", (evt) => {
-      if (!this.settings.expandSidebar_onClickRightEdge) {
-        return;
-      }
-      const viewContent = evt.target.closest(".view-content");
-      if (viewContent == null || !this.rootSplitEl.contains(viewContent)) {
-        return;
-      }
-      if (this.rightSplit.collapsed == false) {
-        return;
-      }
-      const rootRect = this.rootSplitEl.getBoundingClientRect();
-      const distanceFromRightEdge = rootRect.right - evt.clientX;
-      if (distanceFromRightEdge < 0 || distanceFromRightEdge > this.settings.rightEdgeClickDistance) {
-        return;
-      }
-      this.rightSplit.expand();
-    });
-    this.registerDomEvent(document, "dblclick", (_0) => __async(this, [_0], function* ({ target }) {
+    this.registerDomEvent(this.app.workspace.containerEl, "dblclick", (_0) => __async(this, [_0], function* ({ target }) {
       var _a;
       if (!this.settings.lockSidebar_onDoubleClick || !(target instanceof Node)) {
         return;
@@ -207,6 +176,55 @@ var AutoHidePlugin = class extends import_obsidian.Plugin {
       }
       yield this.saveSettings();
     }));
+  }
+  /**
+   * Builds the "a click landed in an edge zone, expand that sidebar" decision that the click
+   * handler runs before its collapse logic.
+   *
+   * A "click" also fires when a text-selection drag is released, and the click event itself carries
+   * no hint of whether it was a drag — the press point is the only honest signal. That point is
+   * therefore owned by this closure instead of the plugin instance: the press listener below writes
+   * it, each call of the returned decision reads and consumes it.
+   */
+  createEdgeClickHandler() {
+    let pressPoint = null;
+    this.registerDomEvent(this.app.workspace.containerEl, "mousedown", (evt) => {
+      pressPoint = evt.button === 0 ? { x: evt.clientX, y: evt.clientY } : null;
+    }, true);
+    return (evt) => {
+      const press = pressPoint;
+      pressPoint = null;
+      const settings = this.settings;
+      if (!settings.expandSidebar_onClickLeftEdge && !settings.expandSidebar_onClickRightEdge) {
+        return false;
+      }
+      if (!(evt.target instanceof HTMLElement) || !this.rootSplitEl.contains(evt.target)) {
+        return false;
+      }
+      if (evt.target.closest(".view-header") !== null) {
+        return false;
+      }
+      if (press !== null && evt.detail > 0 && Math.hypot(evt.clientX - press.x, evt.clientY - press.y) > DRAG_MOVE_THRESHOLD_PX) {
+        return false;
+      }
+      if (evt.shiftKey) {
+        return false;
+      }
+      const rootRect = this.rootSplitEl.getBoundingClientRect();
+      const distanceFromLeftEdge = evt.clientX - rootRect.left;
+      const distanceFromRightEdge = rootRect.right - evt.clientX;
+      if (settings.expandSidebar_onClickLeftEdge && distanceFromLeftEdge >= 0 && distanceFromLeftEdge <= settings.leftEdgeClickDistance) {
+        if (!this.leftSplit.collapsed) return false;
+        this.leftSplit.expand();
+        return true;
+      }
+      if (settings.expandSidebar_onClickRightEdge && distanceFromRightEdge >= 0 && distanceFromRightEdge <= settings.rightEdgeClickDistance) {
+        if (!this.rightSplit.collapsed) return false;
+        this.rightSplit.expand();
+        return true;
+      }
+      return false;
+    };
   }
   // Feature: pane locking
   togglePins() {
