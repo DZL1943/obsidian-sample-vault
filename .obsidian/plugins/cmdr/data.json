@@ -145,16 +145,10 @@
   "statusBar": [],
   "pageHeader": [
     {
-      "id": "templater-obsidian:insert-templater",
-      "icon": "templater-icon",
-      "name": "Templater: Open insert template modal",
-      "mode": "any"
-    },
-    {
-      "id": "zk-prefixer",
-      "icon": "box-glyph",
-      "name": "时间戳笔记生成器: 创建时间戳笔记",
-      "mode": "any"
+      "id": "workspace:split-horizontal",
+      "icon": "lucide-separator-horizontal",
+      "name": "上下分屏",
+      "mode": "desktop"
     },
     {
       "id": "workspace:split-vertical",
@@ -163,26 +157,21 @@
       "mode": "desktop"
     },
     {
-      "id": "workspace:split-horizontal",
-      "icon": "lucide-separator-horizontal",
-      "name": "上下分屏",
-      "mode": "desktop"
+      "id": "app:toggle-ribbon",
+      "icon": "lucide-sidebar",
+      "name": "显示/隐藏功能区",
+      "mode": "any"
     },
     {
       "id": "app:open-settings",
       "icon": "lucide-settings",
       "name": "打开设置",
       "mode": "any"
-    },
-    {
-      "id": "app:toggle-ribbon",
-      "icon": "lucide-sidebar",
-      "name": "显示/隐藏功能区",
-      "mode": "any"
     }
   ],
   "macros": [],
   "explorer": [],
+  "emptyState": [],
   "textToolbarCommands": [],
   "hide": {
     "statusbar": [

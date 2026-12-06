@@ -23,7 +23,7 @@
     "hide-nav",
     "hidefile"
   ],
-  "showViewHeader": false,
+  "showViewHeader": true,
   "cssTheme": "",
   "showRibbon": false
 }
