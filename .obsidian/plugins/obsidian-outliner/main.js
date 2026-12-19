@@ -38,8 +38,9 @@ typeof SuppressedError === "function" ? SuppressedError : function (error, suppr
 };
 
 class MoveCursorToPreviousUnfoldedLine {
-    constructor(root) {
+    constructor(root, getLineEnd) {
         this.root = root;
+        this.getLineEnd = getLineEnd;
         this.stopPropagation = false;
         this.updated = false;
     }
@@ -57,9 +58,10 @@ class MoveCursorToPreviousUnfoldedLine {
         const list = this.root.getListUnderCursor();
         const cursor = this.root.getCursor();
         const lines = list.getLinesInfo();
-        const lineNo = lines.findIndex((l) => {
-            return (cursor.ch === l.from.ch + list.getCheckboxLength() &&
-                cursor.line === l.from.line);
+        const lineNo = lines.findIndex((l, i) => {
+            // Only the item's first line has the checkbox; note lines start at their text
+            const contentStart = l.from.ch + (i === 0 ? list.getCheckboxLength() : 0);
+            return cursor.ch === contentStart && cursor.line === l.from.line;
         });
         if (lineNo === 0) {
             this.moveCursorToPreviousUnfoldedItem(root, cursor);
@@ -76,6 +78,12 @@ class MoveCursorToPreviousUnfoldedLine {
     moveCursorToPreviousUnfoldedItem(root, cursor) {
         const prev = root.getListUnderLine(cursor.line - 1);
         if (!prev) {
+            // The first item of a list has no previous item: leave the list.
+            if (this.getLineEnd && cursor.line > 0) {
+                this.stopPropagation = true;
+                this.updated = true;
+                root.replaceCursor(this.getLineEnd(cursor.line - 1));
+            }
             return;
         }
         this.stopPropagation = true;
@@ -109,7 +117,6 @@ function foldInside(view, from, to) {
 class MyEditor {
     constructor(e) {
         this.e = e;
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         this.view = this.e.cm;
     }
     getCursor() {
@@ -175,6 +182,18 @@ class MyEditor {
     triggerOnKeyDown(e) {
         view.runScopeHandlers(this.view, e, "editor");
     }
+    isImageEmbedSelected() {
+        var _a, _b;
+        const viewDom = (_a = this.view) === null || _a === void 0 ? void 0 : _a.dom;
+        if (!viewDom) {
+            return false;
+        }
+        if ((_b = viewDom.parentElement) === null || _b === void 0 ? void 0 : _b.classList.contains("mod-image-selected")) {
+            return true;
+        }
+        const contentDom = this.view.contentDOM;
+        return Array.from(contentDom.querySelectorAll(".image-embed.is-selected")).some((selected) => selected.closest(".cm-content") === contentDom);
+    }
     getZoomRange() {
         if (!window.ObsidianZoomPlugin) {
             return null;
@@ -230,7 +249,10 @@ class ArrowLeftAndCtrlArrowLeftBehaviourOverride {
                 !this.imeDetector.isOpened());
         };
         this.run = (editor) => {
-            return this.operationPerformer.perform((root) => new MoveCursorToPreviousUnfoldedLine(root), editor);
+            return this.operationPerformer.perform((root) => new MoveCursorToPreviousUnfoldedLine(root, (line) => ({
+                line,
+                ch: editor.getLine(line).length,
+            })), editor);
         };
     }
     load() {
@@ -272,16 +294,49 @@ function isRangesIntersects(a, b) {
     return cmpPos(a[1], b[0]) >= 0 && cmpPos(a[0], b[1]) <= 0;
 }
 function recalculateNumericBullets(root) {
+    const selections = root.getSelections();
+    const positionsByLine = new Map();
+    for (const { anchor, head } of selections) {
+        for (const pos of [anchor, head]) {
+            const positions = positionsByLine.get(pos.line) || [];
+            positions.push(pos);
+            positionsByLine.set(pos.line, positions);
+        }
+    }
+    function renumber(list, bullet, line) {
+        const oldBullet = list.getBullet();
+        const diff = bullet.length - oldBullet.length;
+        list.replateBullet(bullet);
+        if (diff === 0) {
+            return;
+        }
+        const bulletStart = list.getFirstLineIndent().length;
+        const oldBulletEnd = bulletStart + oldBullet.length;
+        const newBulletEnd = bulletStart + bullet.length;
+        for (const pos of positionsByLine.get(line) || []) {
+            if (pos.ch >= oldBulletEnd) {
+                // Keep the marker's right boundary and its following text together.
+                pos.ch += diff;
+            }
+            else if (pos.ch > bulletStart) {
+                // Positions inside a shortened marker must not move into the text.
+                pos.ch = Math.min(pos.ch, newBulletEnd);
+            }
+        }
+    }
+    let line = root.getContentStart().line;
     function visit(parent) {
         let index = 1;
         for (const child of parent.getChildren()) {
             if (/\d+\./.test(child.getBullet())) {
-                child.replateBullet(`${index++}.`);
+                renumber(child, `${index++}.`, line);
             }
+            line += child.getLineCount();
             visit(child);
         }
     }
     visit(root);
+    root.replaceSelections(selections);
 }
 let idSeq = 0;
 class List {
@@ -376,7 +431,10 @@ class List {
         return this.getLastChild().getLastLineContentEnd();
     }
     getLastChild() {
-        let lastChild = this;
+        if (this.isEmpty()) {
+            return this;
+        }
+        let lastChild = this.children.last();
         while (!lastChild.isEmpty()) {
             lastChild = lastChild.getChildren().last();
         }
@@ -398,8 +456,8 @@ class List {
         return this.foldRoot;
     }
     getTopFoldRoot() {
-        let tmp = this;
-        let foldRoot = null;
+        let tmp = this.parent;
+        let foldRoot = this.isFoldRoot() ? this : null;
         while (tmp) {
             if (tmp.isFoldRoot()) {
                 foldRoot = tmp;
@@ -779,7 +837,7 @@ class BetterListsStyles {
     }
     unload() {
         return __awaiter(this, void 0, void 0, function* () {
-            clearInterval(this.updateBodyClassInterval);
+            window.clearInterval(this.updateBodyClassInterval);
             document.body.classList.remove(BETTER_LISTS_BODY_CLASS);
         });
     }
@@ -1207,13 +1265,11 @@ class DragAndDrop {
         if (!doc || this.contextsByDocument.has(doc) || !doc.body) {
             return;
         }
-        const dropZonePadding = doc.createElement("div");
-        dropZonePadding.classList.add("outliner-plugin-drop-zone-padding");
-        const dropZone = doc.createElement("div");
-        dropZone.classList.add("outliner-plugin-drop-zone");
-        dropZone.style.display = "none";
-        dropZone.appendChild(dropZonePadding);
-        doc.body.appendChild(dropZone);
+        const dropZone = doc.body.createDiv({ cls: "outliner-plugin-drop-zone" });
+        dropZone.hide();
+        const dropZonePadding = dropZone.createDiv({
+            cls: "outliner-plugin-drop-zone-padding",
+        });
         const context = {
             document: doc,
             dropZone,
@@ -1296,6 +1352,7 @@ class DragAndDrop {
         const pos = editor.offsetToPos(posOffset);
         const root = this.parser.parse(editor, pos);
         if (!root) {
+            new obsidian.Notice("Outliner cannot drag this list structure. Check indented text or code blocks, or move the item with cut and paste.", 5000);
             return;
         }
         const list = root.getListUnderLine(pos.line);
@@ -1336,7 +1393,7 @@ class DragAndDrop {
         }
         // Release ownership and DOM even if dispatch fails on a closing editor.
         state.context.document.body.classList.remove("outliner-plugin-dragging");
-        state.context.dropZone.style.display = "none";
+        state.context.dropZone.hide();
         state.view.dispatch({ effects: [dndEnded.of()] });
         if (applyChanges) {
             this.applyChanges(state);
@@ -1352,7 +1409,7 @@ class DragAndDrop {
             new obsidian.Notice(`The item cannot be moved. The page content changed during the move.`, 5000);
             return;
         }
-        this.operationPerformer.eval(root, new MoveListToDifferentPosition(root, list, dropVariant.placeToMove, dropVariant.whereToMove, this.obisidian.getDefaultIndentChars()), editor);
+        this.operationPerformer.applyOperation(root, new MoveListToDifferentPosition(root, list, dropVariant.placeToMove, dropVariant.whereToMove, this.obisidian.getDefaultIndentChars()), editor);
     }
     highlightDraggingLines() {
         const { state } = this;
@@ -1379,10 +1436,12 @@ class DragAndDrop {
         {
             const width = Math.round(view.contentDOM.offsetWidth -
                 (dropVariant.left - this.state.leftPadding));
-            dropZone.style.display = "block";
-            dropZone.style.top = dropVariant.top + "px";
-            dropZone.style.left = dropVariant.left + "px";
-            dropZone.style.width = width + "px";
+            dropZone.show();
+            dropZone.setCssStyles({
+                top: dropVariant.top + "px",
+                left: dropVariant.left + "px",
+                width: width + "px",
+            });
         }
         {
             const level = newParent.getLevel();
@@ -1391,9 +1450,11 @@ class DragAndDrop {
             const dashPadding = 3;
             const dashWidth = indentWidth - dashPadding;
             const color = getComputedStyle(document.body).getPropertyValue("--color-accent");
-            dropZonePadding.style.width = `${width}px`;
-            dropZonePadding.style.marginLeft = `-${width}px`;
-            dropZonePadding.style.backgroundImage = `url('data:image/svg+xml,%3Csvg%20viewBox%3D%220%200%20${width}%204%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%3Cline%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%22${width}%22%20y2%3D%220%22%20stroke%3D%22${color}%22%20stroke-width%3D%228%22%20stroke-dasharray%3D%22${dashWidth}%20${dashPadding}%22%2F%3E%3C%2Fsvg%3E')`;
+            dropZonePadding.setCssStyles({
+                width: `${width}px`,
+                marginLeft: `-${width}px`,
+                backgroundImage: `url('data:image/svg+xml,%3Csvg%20viewBox%3D%220%200%20${width}%204%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%3Cline%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%22${width}%22%20y2%3D%220%22%20stroke%3D%22${color}%22%20stroke-width%3D%228%22%20stroke-dasharray%3D%22${dashWidth}%20${dashPadding}%22%2F%3E%3C%2Fsvg%3E')`,
+            });
         }
         this.state.view.dispatch({
             effects: [
@@ -1769,25 +1830,13 @@ class EditorSelectionsBehaviourOverride {
         this.settings = settings;
         this.parser = parser;
         this.operationPerformer = operationPerformer;
-        this.transactionExtender = (tr) => {
-            if (!tr.selection ||
-                (!this.settings.expandSelection &&
-                    this.settings.keepCursorWithinContent === "never")) {
-                return null;
-            }
-            const editor = getEditorFromState(tr.startState);
-            setTimeout(() => {
-                this.handleSelectionsChanges(editor);
-            }, 0);
-            return null;
-        };
         this.handleSelectionsChanges = (editor) => {
             const root = this.parser.parse(editor);
             if (!root) {
                 return;
             }
             if (this.settings.expandSelection) {
-                const { shouldStopPropagation } = this.operationPerformer.eval(root, new ExpandSelectionToFullItems(root), editor);
+                const { shouldStopPropagation } = this.operationPerformer.applyOperation(root, new ExpandSelectionToFullItems(root), editor);
                 if (shouldStopPropagation) {
                     return;
                 }
@@ -1796,17 +1845,43 @@ class EditorSelectionsBehaviourOverride {
                 return;
             }
             {
-                const { shouldStopPropagation } = this.operationPerformer.eval(root, new KeepCursorOutsideFoldedLines(root), editor);
+                const { shouldStopPropagation } = this.operationPerformer.applyOperation(root, new KeepCursorOutsideFoldedLines(root), editor);
                 if (shouldStopPropagation) {
                     return;
                 }
             }
-            this.operationPerformer.eval(root, new KeepCursorWithinListContent(root), editor);
+            this.operationPerformer.applyOperation(root, new KeepCursorWithinListContent(root), editor);
         };
     }
     load() {
         return __awaiter(this, void 0, void 0, function* () {
-            this.plugin.registerEditorExtension(state.EditorState.transactionExtender.of(this.transactionExtender));
+            this.plugin.registerEditorExtension(view.ViewPlugin.define((view) => {
+                const win = view.dom.win;
+                const pending = new Set();
+                return {
+                    update: (update) => {
+                        for (const tr of update.transactions) {
+                            if (!tr.selection ||
+                                (!this.settings.expandSelection &&
+                                    this.settings.keepCursorWithinContent === "never")) {
+                                continue;
+                            }
+                            const editor = getEditorFromState(tr.startState);
+                            const timeout = win.setTimeout(() => {
+                                pending.delete(timeout);
+                                this.handleSelectionsChanges(editor);
+                            }, 0);
+                            pending.add(timeout);
+                        }
+                    },
+                    destroy: () => {
+                        for (const timeout of pending) {
+                            win.clearTimeout(timeout);
+                        }
+                        pending.clear();
+                    },
+                };
+            }));
         });
     }
     unload() {
@@ -1841,6 +1916,7 @@ class CreateNewItem {
         return this.skippedInsideCodeblock;
     }
     perform() {
+        var _a, _b;
         const { root } = this;
         if (!root.hasSingleSelection()) {
             return;
@@ -1863,7 +1939,7 @@ class CreateNewItem {
         if (cursor.ch < lineUnderCursor.from.ch) {
             return;
         }
-        const { oldLines, newLines } = lines.reduce((acc, line) => {
+        let { oldLines, newLines } = lines.reduce((acc, line) => {
             if (cursor.line > line.from.line) {
                 acc.oldLines.push(line.text);
             }
@@ -1910,7 +1986,25 @@ class CreateNewItem {
         const spaceAfterBullet = onChildLevel && hasChildren
             ? list.getChildren()[0].getSpaceAfterBullet()
             : list.getSpaceAfterBullet();
-        const prefix = oldLines[0].match(checkboxRe) ? "[ ] " : "";
+        const checkbox = (_b = (_a = new RegExp(`^${checkboxRe}`).exec(lines[0].text)) === null || _a === void 0 ? void 0 : _a[0]) !== null && _b !== void 0 ? _b : "";
+        const atContentStart = oldLines[0] === checkbox;
+        const afterCheckboxWhitespace = checkbox.length > 0 &&
+            oldLines[0].startsWith(checkbox) &&
+            /^[ \t]*$/.test(oldLines[0].slice(checkbox.length));
+        const insertBefore = this.after &&
+            (!zoomRange || lines[0].from.line !== zoomRange.from.line) &&
+            !onChildLevel &&
+            selection.from === selection.to &&
+            cursor.line === lines[0].from.line &&
+            (atContentStart || afterCheckboxWhitespace) &&
+            newLines.some((line) => line.length > 0);
+        // Before any task text, insert above the untouched item, preserving its
+        // checkbox, spacing, notes, children and folding state instead of splitting.
+        if (insertBefore) {
+            oldLines = lines.map((line) => line.text);
+            newLines = [""];
+        }
+        const prefix = new RegExp(`^${checkboxRe}`).test(oldLines[0]) ? "[ ] " : "";
         const newList = new List(list.getRoot(), indent, bullet, prefix, spaceAfterBullet, prefix + newLines.shift(), false);
         if (newLines.length > 0) {
             newList.setNotesIndent(list.getNotesIndent());
@@ -1922,14 +2016,14 @@ class CreateNewItem {
             list.addBeforeAll(newList);
         }
         else {
-            if (this.after && (!childIsFolded || !endOfLine)) {
+            if (this.after && !insertBefore && (!childIsFolded || !endOfLine)) {
                 const children = list.getChildren();
                 for (const child of children) {
                     list.removeChild(child);
                     newList.addAfterAll(child);
                 }
             }
-            if (this.after) {
+            if (this.after && !insertBefore) {
                 list.getParent().addAfter(list, newList);
             }
             else {
@@ -1937,10 +2031,16 @@ class CreateNewItem {
             }
         }
         list.replaceLines(oldLines);
-        const newListStart = newList.getFirstLineContentStart();
+        // Extra spaces/tabs count as content characters: only offset zero keeps
+        // typing above; an offset cursor stays at its original position below.
+        const keepCursorOnOriginal = insertBefore && !atContentStart;
+        const cursorStart = (keepCursorOnOriginal ? list : newList).getFirstLineContentStart();
         root.replaceCursor({
-            line: newListStart.line,
-            ch: newListStart.ch + prefix.length,
+            line: cursorStart.line,
+            ch: cursorStart.ch +
+                (keepCursorOnOriginal
+                    ? selection.from - lines[0].from.ch
+                    : prefix.length),
         });
         recalculateNumericBullets(root);
     }
@@ -2047,8 +2147,11 @@ class EnterBehaviourOverride {
         this.obsidianSettings = obsidianSettings;
         this.parser = parser;
         this.operationPerformer = operationPerformer;
-        this.check = () => {
-            return this.settings.overrideEnterBehaviour && !this.imeDetector.isOpened();
+        this.check = (editor) => {
+            return (Boolean(editor) &&
+                this.settings.overrideEnterBehaviour &&
+                !this.imeDetector.isOpened() &&
+                !editor.isImageEmbedSelected());
         };
         this.run = (editor) => {
             const root = this.parser.parse(editor);
@@ -2059,7 +2162,7 @@ class EnterBehaviourOverride {
                 };
             }
             if (this.settings.enterOutdentsEmptyListItem) {
-                const res = this.operationPerformer.eval(root, new OutdentListIfItsEmpty(root), editor);
+                const res = this.operationPerformer.applyOperation(root, new OutdentListIfItsEmpty(root), editor);
                 if (res.shouldStopPropagation) {
                     return res;
                 }
@@ -2070,7 +2173,7 @@ class EnterBehaviourOverride {
                 const getZoomRange = {
                     getZoomRange: () => zoomRange,
                 };
-                const res = this.operationPerformer.eval(root, new CreateNewItem(root, defaultIndentChars, getZoomRange, true, this.settings.enterOutdentsEmptyListItem), editor);
+                const res = this.operationPerformer.applyOperation(root, new CreateNewItem(root, defaultIndentChars, getZoomRange, true, this.settings.enterOutdentsEmptyListItem), editor);
                 if (res.shouldUpdate && zoomRange) {
                     editor.tryRefreshZoom(zoomRange.from.line);
                 }
@@ -2201,13 +2304,16 @@ class IndentList {
                 .getFirstLineIndent()
                 .slice(prev.getFirstLineIndent().length);
         }
-        if (indentChars === "") {
+        if (indentChars === "" && parent.getParent()) {
             indentChars = list
                 .getFirstLineIndent()
                 .slice(parent.getFirstLineIndent().length);
         }
         if (indentChars === "" && !list.isEmpty()) {
-            indentChars = list.getChildren()[0].getFirstLineIndent();
+            indentChars = list
+                .getChildren()[0]
+                .getFirstLineIndent()
+                .slice(list.getFirstLineIndent().length);
         }
         if (indentChars === "") {
             indentChars = this.defaultIndentChars;
@@ -2477,144 +2583,180 @@ class ObsidianOutlinerPluginSettingTab extends obsidian.PluginSettingTab {
         super(app, plugin);
         this.settings = settings;
     }
-    display() {
-        const { containerEl } = this;
-        containerEl.empty();
-        new obsidian.Setting(containerEl)
-            .setName("Stick the cursor to the content")
-            .setDesc("Don't let the cursor move to the bullet position.")
-            .addDropdown((dropdown) => {
-            dropdown
-                .addOptions({
-                never: "Never",
-                "bullet-only": "Stick cursor out of bullets",
-                "bullet-and-checkbox": "Stick cursor out of bullets and checkboxes",
-            })
-                .setValue(this.settings.keepCursorWithinContent)
-                .onChange((value) => __awaiter(this, void 0, void 0, function* () {
-                this.settings.keepCursorWithinContent = value;
-                yield this.settings.save();
-            }));
-        });
-        new obsidian.Setting(containerEl)
-            .setName("Enhance the Tab key")
-            .setDesc("Make Tab and Shift-Tab behave the same as other outliners.")
-            .addToggle((toggle) => {
-            toggle
-                .setValue(this.settings.overrideTabBehaviour)
-                .onChange((value) => __awaiter(this, void 0, void 0, function* () {
-                this.settings.overrideTabBehaviour = value;
-                yield this.settings.save();
-            }));
-        });
-        new obsidian.Setting(containerEl)
-            .setName("Enhance the Enter key")
-            .setDesc("Make the Enter key behave the same as other outliners.")
-            .addToggle((toggle) => {
-            toggle
-                .setValue(this.settings.overrideEnterBehaviour)
-                .onChange((value) => __awaiter(this, void 0, void 0, function* () {
-                this.settings.overrideEnterBehaviour = value;
-                yield this.settings.save();
-                this.display(); // Refresh to show/hide the outdent setting
-            }));
-        });
-        // Only show the outdent setting if Enter enhancement is enabled
+    getSettingDefinitions() {
+        const definitions = [
+            {
+                name: "Stick the cursor to the content",
+                desc: "Don't let the cursor move to the bullet position.",
+                render: (setting) => {
+                    setting.addDropdown((dropdown) => {
+                        dropdown
+                            .addOptions({
+                            never: "Never",
+                            "bullet-only": "Stick cursor out of bullets",
+                            "bullet-and-checkbox": "Stick cursor out of bullets and checkboxes",
+                        })
+                            .setValue(this.settings.keepCursorWithinContent)
+                            .onChange((value) => __awaiter(this, void 0, void 0, function* () {
+                            this.settings.keepCursorWithinContent = value;
+                            yield this.settings.save();
+                        }));
+                    });
+                },
+            },
+            {
+                name: "Enhance the Tab key",
+                desc: "Make Tab and Shift-Tab behave the same as other outliners.",
+                render: (setting) => {
+                    setting.addToggle((toggle) => {
+                        toggle
+                            .setValue(this.settings.overrideTabBehaviour)
+                            .onChange((value) => __awaiter(this, void 0, void 0, function* () {
+                            this.settings.overrideTabBehaviour = value;
+                            yield this.settings.save();
+                        }));
+                    });
+                },
+            },
+            {
+                name: "Enhance the Enter key",
+                desc: "Make the Enter key behave the same as other outliners.",
+                render: (setting) => {
+                    setting.addToggle((toggle) => {
+                        toggle
+                            .setValue(this.settings.overrideEnterBehaviour)
+                            .onChange((value) => __awaiter(this, void 0, void 0, function* () {
+                            this.settings.overrideEnterBehaviour = value;
+                            yield this.settings.save();
+                            this.update(); // Refresh definitions and search indexing.
+                        }));
+                    });
+                },
+            },
+        ];
+        // Only include the outdent setting if Enter enhancement is enabled.
         if (this.settings.overrideEnterBehaviour) {
-            new obsidian.Setting(containerEl)
-                .setName("Outdent empty items with Enter")
-                .setDesc("When enabled, Enter outdents empty items or exits the list at the top level. When disabled, Enter keeps empty bullets and checkboxes and continues the list.")
-                .addToggle((toggle) => {
-                toggle
-                    .setValue(this.settings.enterOutdentsEmptyListItem)
-                    .onChange((value) => __awaiter(this, void 0, void 0, function* () {
-                    this.settings.enterOutdentsEmptyListItem = value;
-                    yield this.settings.save();
-                }));
+            definitions.push({
+                name: "Outdent empty items with Enter",
+                desc: "When enabled, Enter outdents empty items or exits the list at the top level. When disabled, Enter keeps empty bullets and checkboxes and continues the list.",
+                render: (setting) => {
+                    setting.addToggle((toggle) => {
+                        toggle
+                            .setValue(this.settings.enterOutdentsEmptyListItem)
+                            .onChange((value) => __awaiter(this, void 0, void 0, function* () {
+                            this.settings.enterOutdentsEmptyListItem = value;
+                            yield this.settings.save();
+                        }));
+                    });
+                },
             });
         }
-        new obsidian.Setting(containerEl)
-            .setName("Vim-mode o/O inserts bullets")
-            .setDesc("Create a bullet when pressing o or O in Vim mode.")
-            .addToggle((toggle) => {
-            toggle
-                .setValue(this.settings.overrideVimOBehaviour)
-                .onChange((value) => __awaiter(this, void 0, void 0, function* () {
-                this.settings.overrideVimOBehaviour = value;
-                yield this.settings.save();
-            }));
+        definitions.push({
+            name: "Vim-mode o/O inserts bullets",
+            desc: "Create a bullet when pressing o or O in Vim mode.",
+            render: (setting) => {
+                setting.addToggle((toggle) => {
+                    toggle
+                        .setValue(this.settings.overrideVimOBehaviour)
+                        .onChange((value) => __awaiter(this, void 0, void 0, function* () {
+                        this.settings.overrideVimOBehaviour = value;
+                        yield this.settings.save();
+                    }));
+                });
+            },
+        }, {
+            name: "Enhance the Ctrl+A or Cmd+A behavior",
+            desc: "Press the hotkey once to select the current list item. Press the hotkey twice to select the entire list.",
+            render: (setting) => {
+                setting.addToggle((toggle) => {
+                    toggle
+                        .setValue(this.settings.overrideSelectAllBehaviour)
+                        .onChange((value) => __awaiter(this, void 0, void 0, function* () {
+                        this.settings.overrideSelectAllBehaviour = value;
+                        yield this.settings.save();
+                    }));
+                });
+            },
+        }, {
+            name: "Auto-expand selection to full list items",
+            desc: "When selecting across multiple list items, include their full content and children. Selections within one item stay unchanged.",
+            render: (setting) => {
+                setting.addToggle((toggle) => {
+                    toggle
+                        .setValue(this.settings.expandSelection)
+                        .onChange((value) => __awaiter(this, void 0, void 0, function* () {
+                        this.settings.expandSelection = value;
+                        yield this.settings.save();
+                    }));
+                });
+            },
+        }, {
+            name: "Improve the style of your lists",
+            desc: "Styles are only compatible with built-in Obsidian themes and may not be compatible with other themes.",
+            render: (setting) => {
+                setting.addToggle((toggle) => {
+                    toggle
+                        .setValue(this.settings.betterListsStyles)
+                        .onChange((value) => __awaiter(this, void 0, void 0, function* () {
+                        this.settings.betterListsStyles = value;
+                        yield this.settings.save();
+                    }));
+                });
+            },
+        }, {
+            name: "Draw vertical indentation lines",
+            render: (setting) => {
+                setting.addToggle((toggle) => {
+                    toggle
+                        .setValue(this.settings.verticalLines)
+                        .onChange((value) => __awaiter(this, void 0, void 0, function* () {
+                        this.settings.verticalLines = value;
+                        yield this.settings.save();
+                    }));
+                });
+            },
+        }, {
+            name: "Vertical indentation line click action",
+            render: (setting) => {
+                setting.addDropdown((dropdown) => {
+                    dropdown
+                        .addOptions({
+                        none: "None",
+                        "zoom-in": "Zoom In",
+                        "toggle-folding": "Toggle Folding",
+                    })
+                        .setValue(this.settings.verticalLinesAction)
+                        .onChange((value) => __awaiter(this, void 0, void 0, function* () {
+                        this.settings.verticalLinesAction = value;
+                        yield this.settings.save();
+                    }));
+                });
+            },
+        }, {
+            name: "Drag-and-Drop",
+            render: (setting) => {
+                setting.addToggle((toggle) => {
+                    toggle
+                        .setValue(this.settings.dragAndDrop)
+                        .onChange((value) => __awaiter(this, void 0, void 0, function* () {
+                        this.settings.dragAndDrop = value;
+                        yield this.settings.save();
+                    }));
+                });
+            },
+        }, {
+            name: "Debug mode",
+            desc: "Open DevTools (Command+Option+I or Control+Shift+I) to copy the debug logs.",
+            render: (setting) => {
+                setting.addToggle((toggle) => {
+                    toggle.setValue(this.settings.debug).onChange((value) => __awaiter(this, void 0, void 0, function* () {
+                        this.settings.debug = value;
+                        yield this.settings.save();
+                    }));
+                });
+            },
         });
-        new obsidian.Setting(containerEl)
-            .setName("Enhance the Ctrl+A or Cmd+A behavior")
-            .setDesc("Press the hotkey once to select the current list item. Press the hotkey twice to select the entire list.")
-            .addToggle((toggle) => {
-            toggle
-                .setValue(this.settings.overrideSelectAllBehaviour)
-                .onChange((value) => __awaiter(this, void 0, void 0, function* () {
-                this.settings.overrideSelectAllBehaviour = value;
-                yield this.settings.save();
-            }));
-        });
-        new obsidian.Setting(containerEl)
-            .setName("Auto-expand selection to full list items")
-            .setDesc("When selecting across multiple list items, include their full content and children. Selections within one item stay unchanged.")
-            .addToggle((toggle) => {
-            toggle
-                .setValue(this.settings.expandSelection)
-                .onChange((value) => __awaiter(this, void 0, void 0, function* () {
-                this.settings.expandSelection = value;
-                yield this.settings.save();
-            }));
-        });
-        new obsidian.Setting(containerEl)
-            .setName("Improve the style of your lists")
-            .setDesc("Styles are only compatible with built-in Obsidian themes and may not be compatible with other themes.")
-            .addToggle((toggle) => {
-            toggle
-                .setValue(this.settings.betterListsStyles)
-                .onChange((value) => __awaiter(this, void 0, void 0, function* () {
-                this.settings.betterListsStyles = value;
-                yield this.settings.save();
-            }));
-        });
-        new obsidian.Setting(containerEl)
-            .setName("Draw vertical indentation lines")
-            .addToggle((toggle) => {
-            toggle.setValue(this.settings.verticalLines).onChange((value) => __awaiter(this, void 0, void 0, function* () {
-                this.settings.verticalLines = value;
-                yield this.settings.save();
-            }));
-        });
-        new obsidian.Setting(containerEl)
-            .setName("Vertical indentation line click action")
-            .addDropdown((dropdown) => {
-            dropdown
-                .addOptions({
-                none: "None",
-                "zoom-in": "Zoom In",
-                "toggle-folding": "Toggle Folding",
-            })
-                .setValue(this.settings.verticalLinesAction)
-                .onChange((value) => __awaiter(this, void 0, void 0, function* () {
-                this.settings.verticalLinesAction = value;
-                yield this.settings.save();
-            }));
-        });
-        new obsidian.Setting(containerEl).setName("Drag-and-Drop").addToggle((toggle) => {
-            toggle.setValue(this.settings.dragAndDrop).onChange((value) => __awaiter(this, void 0, void 0, function* () {
-                this.settings.dragAndDrop = value;
-                yield this.settings.save();
-            }));
-        });
-        new obsidian.Setting(containerEl)
-            .setName("Debug mode")
-            .setDesc("Open DevTools (Command+Option+I or Control+Shift+I) to copy the debug logs.")
-            .addToggle((toggle) => {
-            toggle.setValue(this.settings.debug).onChange((value) => __awaiter(this, void 0, void 0, function* () {
-                this.settings.debug = value;
-                yield this.settings.save();
-            }));
-        });
+        return definitions;
     }
 }
 class SettingsTab {
@@ -2669,51 +2811,47 @@ class SystemInfoModal extends obsidian.Modal {
         this.settings = settings;
     }
     onOpen() {
-        return __awaiter(this, void 0, void 0, function* () {
-            this.titleEl.setText("System Information");
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            const app = this.app;
-            const data = {
-                process: {
-                    arch: process.arch,
-                    platform: process.platform,
+        this.titleEl.setText("System Information");
+        const app = this.app;
+        const data = {
+            process: {
+                arch: process.arch,
+                platform: process.platform,
+            },
+            app: {
+                internalPlugins: {
+                    config: app.internalPlugins.config,
                 },
-                app: {
-                    internalPlugins: {
-                        config: app.internalPlugins.config,
-                    },
-                    isMobile: app.isMobile,
-                    plugins: {
-                        enabledPlugins: Array.from(app.plugins.enabledPlugins),
-                        manifests: Object.keys(app.plugins.manifests).reduce((acc, key) => {
-                            acc[key] = {
-                                version: app.plugins.manifests[key].version,
-                            };
-                            return acc;
-                        }, {}),
-                    },
-                    vault: {
-                        config: app.vault.config,
-                    },
+                isMobile: app.isMobile,
+                plugins: {
+                    enabledPlugins: Array.from(app.plugins.enabledPlugins),
+                    manifests: Object.keys(app.plugins.manifests).reduce((acc, key) => {
+                        acc[key] = {
+                            version: app.plugins.manifests[key].version,
+                        };
+                        return acc;
+                    }, {}),
                 },
-                plugin: {
-                    settings: { values: this.settings.getValues() },
+                vault: {
+                    config: app.vault.config,
                 },
-            };
-            const text = JSON.stringify(data, null, 2);
-            const pre = this.contentEl.createEl("pre");
-            pre.setText(text);
-            pre.setCssStyles({
-                overflow: "scroll",
-                maxHeight: "300px",
-            });
-            const button = this.contentEl.createEl("button");
-            button.setText("Copy and Close");
-            button.onClickEvent(() => {
-                navigator.clipboard.writeText("```json\n" + text + "\n```");
-                this.close();
-            });
+            },
+            plugin: {
+                settings: { values: this.settings.getValues() },
+            },
+        };
+        const text = JSON.stringify(data, null, 2);
+        const label = this.contentEl.createEl("label", {
+            text: "Press Cmd+C (macOS) or Ctrl+C to copy.",
         });
+        const textarea = label.createEl("textarea", {
+            cls: "outliner-system-info",
+        });
+        textarea.value = "```json\n" + text + "\n```";
+        textarea.readOnly = true;
+        textarea.spellcheck = false;
+        textarea.focus();
+        textarea.select();
     }
 }
 class SystemInfo {
@@ -2785,10 +2923,11 @@ class VerticalLinesPluginValue {
         this.parser = parser;
         this.view = view;
         this.lineElements = [];
+        this.markerMargin = null;
         this.waitForEditor = () => {
             const editor = getEditorFromState(this.view.state);
             if (!editor) {
-                setTimeout(this.waitForEditor, 0);
+                this.editorWait = this.view.dom.win.setTimeout(this.waitForEditor, 0);
                 return;
             }
             this.editor = editor;
@@ -2799,8 +2938,8 @@ class VerticalLinesPluginValue {
             this.scroller.scrollTo(scrollLeft, scrollTop);
         };
         this.scheduleRecalculate = () => {
-            clearTimeout(this.scheduled);
-            this.scheduled = setTimeout(this.calculate, 0);
+            this.view.dom.win.clearTimeout(this.scheduled);
+            this.scheduled = this.view.dom.win.setTimeout(this.calculate, 0);
         };
         this.calculate = () => {
             this.lines = [];
@@ -2839,17 +2978,18 @@ class VerticalLinesPluginValue {
         this.waitForEditor();
     }
     prepareDom() {
-        this.contentContainer = document.createElement("div");
-        this.contentContainer.classList.add("outliner-plugin-list-lines-content-container");
-        this.scroller = document.createElement("div");
-        this.scroller.classList.add("outliner-plugin-list-lines-scroller");
-        this.scroller.appendChild(this.contentContainer);
-        this.view.dom.appendChild(this.scroller);
+        this.scroller = this.view.dom.createDiv({
+            cls: "outliner-plugin-list-lines-scroller",
+        });
+        this.contentContainer = this.scroller.createDiv({
+            cls: "outliner-plugin-list-lines-content-container",
+        });
     }
     update(update) {
         if (update.docChanged ||
             update.viewportChanged ||
             update.geometryChanged ||
+            (update.selectionSet && this.markerMargin === null) ||
             update.transactions.some((tr) => tr.reconfigured)) {
             this.scheduleRecalculate();
         }
@@ -2867,22 +3007,56 @@ class VerticalLinesPluginValue {
         }
         return null;
     }
-    recursive(list, parentCtx = {}) {
+    getRenderedIndent(indent, rootIndent, renderedFrom, renderedTo) {
+        if (!indent.startsWith(rootIndent)) {
+            return null;
+        }
+        for (const range of this.view.visibleRanges) {
+            const from = Math.max(renderedFrom, range.from);
+            const to = Math.min(renderedTo, range.to);
+            if (from > to) {
+                continue;
+            }
+            const firstLine = this.editor.offsetToPos(from).line;
+            const lastLine = this.editor.offsetToPos(to).line;
+            for (let line = firstLine; line <= lastLine; line++) {
+                const originOffset = this.editor.posToOffset({
+                    line,
+                    ch: rootIndent.length,
+                });
+                const edgeOffset = this.editor.posToOffset({ line, ch: indent.length });
+                if (originOffset < from ||
+                    edgeOffset > to ||
+                    !this.editor.getLine(line).startsWith(indent)) {
+                    continue;
+                }
+                // A line gap can hide the first row's prefix. Try subsequent rendered
+                // rows in this branch, measuring both boundaries on the same row.
+                const origin = this.view.coordsAtPos(originOffset, -1);
+                const edge = this.view.coordsAtPos(edgeOffset, -1);
+                if (origin && edge) {
+                    return edge.right - origin.left;
+                }
+            }
+        }
+        return null;
+    }
+    recursive(list, parentCtx) {
         const children = list.getChildren();
-        if (children.length === 0) {
+        // Continuation lines also need a guide, even without nested bullets.
+        if (children.length === 0 && list.getLineCount() === 1) {
             return;
         }
+        const indent = list.getFirstLineIndent();
         const fromOffset = this.editor.posToOffset({
             line: list.getFirstLineContentStart().line,
-            ch: list.getFirstLineIndent().length,
+            ch: indent.length,
         });
         const nextSibling = this.getNextSibling(list);
-        const tillOffset = this.editor.posToOffset({
-            line: nextSibling
-                ? nextSibling.getFirstLineContentStart().line - 1
-                : this.lastLine,
-            ch: 0,
-        });
+        const tillLine = nextSibling
+            ? nextSibling.getFirstLineContentStart().line - 1
+            : this.lastLine;
+        const tillOffset = this.editor.posToOffset({ line: tillLine, ch: 0 });
         let visibleFrom = this.view.visibleRanges[0].from;
         let visibleTo = this.view.visibleRanges[this.view.visibleRanges.length - 1].to;
         const zoomRange = this.editor.getZoomRange();
@@ -2894,15 +3068,23 @@ class VerticalLinesPluginValue {
             return;
         }
         const coords = this.view.coordsAtPos(fromOffset, 1);
-        if (!coords) {
-            // Skip this subtree while its starting coordinates are unavailable.
-            // A later editor update can redraw it if the coordinates become available.
+        if (!coords && fromOffset >= visibleFrom) {
             return;
         }
-        if (parentCtx.rootLeft === undefined) {
-            parentCtx.rootLeft = coords.left;
+        const context = parentCtx !== null && parentCtx !== void 0 ? parentCtx : { rootIndent: indent, rootLeft: coords === null || coords === void 0 ? void 0 : coords.left };
+        // A root guide uses the root as its own horizontal origin.
+        const offset = coords && context.rootLeft !== undefined
+            ? coords.right - context.rootLeft
+            : parentCtx
+                ? this.getRenderedIndent(indent, context.rootIndent, coords ? fromOffset : visibleFrom, Math.min(visibleTo, this.editor.posToOffset({
+                    line: tillLine,
+                    ch: this.editor.getLine(tillLine).length,
+                })))
+                : 0;
+        if (offset === null) {
+            return;
         }
-        const left = Math.floor(coords.right - parentCtx.rootLeft);
+        const left = Math.floor(offset);
         const top = visibleFrom > 0 && fromOffset < visibleFrom
             ? -20
             : this.view.lineBlockAt(fromOffset).top;
@@ -2923,8 +3105,8 @@ class VerticalLinesPluginValue {
             });
         }
         for (const child of children) {
-            if (!child.isEmpty()) {
-                this.recursive(child, parentCtx);
+            if (!child.isEmpty() || child.getLineCount() > 1) {
+                this.recursive(child, context);
             }
         }
     }
@@ -2963,6 +3145,24 @@ class VerticalLinesPluginValue {
         const cmContent = this.view.contentDOM;
         const cmContentContainer = cmContent.parentElement;
         const cmSizer = cmContentContainer.parentElement;
+        if (!this.view.dom.closest(".is-live-preview")) {
+            this.markerMargin = null;
+        }
+        else {
+            const bullet = cmContent.querySelector(".cm-formatting-list .list-bullet");
+            const marker = bullet === null || bullet === void 0 ? void 0 : bullet.closest(".cm-formatting-list");
+            if (marker) {
+                const rect = bullet.getBoundingClientRect();
+                // Match native marker padding and glyph width, not an assumed ch width.
+                // Center the existing 5px click target (and its 1px stroke at x=2px).
+                this.markerMargin =
+                    rect.left +
+                        rect.width / 2 -
+                        marker.getBoundingClientRect().left -
+                        2.5;
+            }
+            // Keep the last measurement when scrolling past all rendered bullets.
+        }
         /**
          * Obsidian can add additional elements into Content Manager.
          * The most obvious case is the 'embedded-backlinks' core plugin that adds a menu inside a Content Manager.
@@ -2973,41 +3173,42 @@ class VerticalLinesPluginValue {
         for (let i = 0; i < cmSizer.children.length; i++) {
             cmSizerChildrenSumHeight += cmSizer.children[i].clientHeight;
         }
-        this.scroller.style.top = cmScroll.offsetTop + "px";
-        this.contentContainer.style.height = cmSizerChildrenSumHeight + "px";
-        this.contentContainer.style.marginLeft =
-            cmContentContainer.offsetLeft + "px";
-        this.contentContainer.style.marginTop =
-            cmContent.firstElementChild.offsetTop - 24 + "px";
+        this.scroller.setCssStyles({ top: cmScroll.offsetTop + "px" });
+        this.contentContainer.setCssStyles({
+            height: cmSizerChildrenSumHeight + "px",
+            marginLeft: cmContentContainer.offsetLeft + "px",
+            marginTop: cmContent.firstElementChild.offsetTop - 24 + "px",
+        });
         for (let i = 0; i < this.lines.length; i++) {
             if (this.lineElements.length === i) {
-                const e = document.createElement("div");
-                e.classList.add("outliner-plugin-list-line");
+                const e = this.contentContainer.createDiv({
+                    cls: "outliner-plugin-list-line",
+                });
                 e.dataset.index = String(i);
                 e.addEventListener("mousedown", this.onClick);
-                this.contentContainer.appendChild(e);
                 this.lineElements.push(e);
             }
             const l = this.lines[i];
             const e = this.lineElements[i];
-            e.style.top = l.top + "px";
-            e.style.left = l.left + "px";
-            e.style.height = l.height;
-            e.style.display = "block";
+            e.setCssStyles({
+                top: l.top + "px",
+                left: l.left + "px",
+                marginLeft: this.markerMargin === null ? "" : this.markerMargin + "px",
+                height: l.height,
+            });
+            e.show();
         }
         for (let i = this.lines.length; i < this.lineElements.length; i++) {
             const e = this.lineElements[i];
-            e.style.top = "0px";
-            e.style.left = "0px";
-            e.style.height = "0px";
-            e.style.display = "none";
+            e.hide();
         }
     }
     destroy() {
         this.settings.removeCallback(this.scheduleRecalculate);
         this.view.scrollDOM.removeEventListener("scroll", this.onScroll);
         this.view.dom.removeChild(this.scroller);
-        clearTimeout(this.scheduled);
+        this.view.dom.win.clearTimeout(this.scheduled);
+        this.view.dom.win.clearTimeout(this.editorWait);
     }
 }
 class VerticalLines {
@@ -3039,7 +3240,7 @@ class VerticalLines {
     }
     unload() {
         return __awaiter(this, void 0, void 0, function* () {
-            clearInterval(this.updateBodyClassInterval);
+            window.clearInterval(this.updateBodyClassInterval);
             document.body.classList.remove(VERTICAL_LINES_BODY_CLASS);
         });
     }
@@ -3093,7 +3294,7 @@ class VimOBehaviourOverride {
                     getZoomRange: () => zoomRange,
                 };
                 const op = new CreateNewItem(root, defaultIndentChars, getZoomRange, operatorArgs.after, true);
-                const res = operationPerformer.eval(root, op, editor);
+                const res = operationPerformer.applyOperation(root, op, editor);
                 if (op.wasSkippedInsideCodeblock()) {
                     // Code blocks inside list items get no new bullet; open a plain
                     // line instead, as Vim would. Other no-op cases (e.g. an empty
@@ -3220,6 +3421,15 @@ class ChangesApplicator {
         if (oldTmp === newTmp) {
             return null;
         }
+        // Keep unchanged text out of the replacement, including the last line of
+        // a folded subtree. Otherwise undo maps the fold's end to the start of
+        // that replaced line and leaves the restored child visible after it.
+        let prefix = 0;
+        while (prefix < oldTmp.length && oldTmp[prefix] === newTmp[prefix]) {
+            prefix++;
+        }
+        changeFrom.ch += prefix;
+        newTmp = newTmp.slice(prefix);
         return {
             replacement: newTmp,
             changeFrom,
@@ -3298,7 +3508,7 @@ class Logger {
         if (!this.settings.debug) {
             return;
         }
-        console.info(method, ...args);
+        console.debug(method, ...args);
     }
     bind(method) {
         return (...args) => this.log(method, ...args);
@@ -3306,7 +3516,6 @@ class Logger {
 }
 
 function getHiddenObsidianConfig(app) {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     return app.vault.config;
 }
 class ObsidianSettings {
@@ -3338,7 +3547,7 @@ class OperationPerformer {
         this.parser = parser;
         this.changesApplicator = changesApplicator;
     }
-    eval(root, op, editor) {
+    applyOperation(root, op, editor) {
         const prevRoot = root.clone();
         op.perform();
         if (op.shouldUpdate()) {
@@ -3355,13 +3564,14 @@ class OperationPerformer {
             return { shouldUpdate: false, shouldStopPropagation: false };
         }
         const op = cb(root);
-        return this.eval(root, op, editor);
+        return this.applyOperation(root, op, editor);
     }
 }
 
 const bulletSignRe = `(?:[-*+]|\\d+\\.)`;
 const optionalCheckboxRe = `(?:${checkboxRe})?`;
 const listItemWithoutSpacesRe = new RegExp(`^${bulletSignRe}( |\t)`);
+const topLevelListItemRe = new RegExp(`^ {0,3}${bulletSignRe}( |\t)`);
 const listItemRe = new RegExp(`^[ \t]*${bulletSignRe}( |\t)`);
 const stringWithSpacesRe = new RegExp(`^[ \t]+`);
 const parseListItemRe = new RegExp(`^([ \t]*)(${bulletSignRe})( |\t)(${optionalCheckboxRe})(.*)$`);
@@ -3424,9 +3634,10 @@ class Parser {
             if (!this.isListItem(line) && !this.isLineWithIndent(line)) {
                 break;
             }
-            if (this.isListItemWithoutSpaces(line)) {
+            if (this.isTopLevelListItem(line)) {
                 listStartLine = listStartLineLookup;
-                if (listStartLineLookup <= limitFrom) {
+                if (this.isListItemWithoutSpaces(line) &&
+                    listStartLineLookup <= limitFrom) {
                     break;
                 }
             }
@@ -3465,9 +3676,13 @@ class Parser {
                 break;
             }
         }
+        const rootIndent = this.findRootIndent(editor, listStartLine, listEndLine);
+        if (rootIndent === null) {
+            return null;
+        }
         // A segment must start with a top-level item, not orphaned notes/children.
         while (listStartLine <= parsingStartLine &&
-            !this.isListItemWithoutSpaces(editor.getLine(listStartLine))) {
+            this.getListItemIndent(editor.getLine(listStartLine)) !== rootIndent) {
             listStartLine++;
         }
         if (listStartLine > parsingStartLine || listEndLine < parsingStartLine) {
@@ -3479,7 +3694,7 @@ class Parser {
         })));
         let currentParent = root.getRootList();
         let currentList = null;
-        let currentIndent = "";
+        let currentIndent = rootIndent;
         const foldedLines = editor.getAllFoldedLines();
         for (let l = listStartLine; l <= listEndLine; l++) {
             const line = editor.getLine(l);
@@ -3572,6 +3787,27 @@ class Parser {
         }
         return boundaries;
     }
+    findRootIndent(editor, fromLine, toLine) {
+        let minIndent = null;
+        for (let l = fromLine; l <= toLine; l++) {
+            const line = editor.getLine(l);
+            if (!this.isTopLevelListItem(line)) {
+                continue;
+            }
+            const indent = this.getListItemIndent(line);
+            if (minIndent === null || indent.length < minIndent.length) {
+                minIndent = indent;
+                if (minIndent.length === 0) {
+                    break;
+                }
+            }
+        }
+        return minIndent;
+    }
+    getListItemIndent(line) {
+        const match = parseListItemRe.exec(line);
+        return match ? match[1] : null;
+    }
     isEmptyLine(line) {
         return line.length === 0;
     }
@@ -3583,6 +3819,9 @@ class Parser {
     }
     isListItemWithoutSpaces(line) {
         return listItemWithoutSpacesRe.test(line);
+    }
+    isTopLevelListItem(line) {
+        return topLevelListItemRe.test(line);
     }
 }
 
@@ -3726,7 +3965,6 @@ class Settings {
 class ObsidianOutlinerPlugin extends obsidian.Plugin {
     onload() {
         return __awaiter(this, void 0, void 0, function* () {
-            console.log(`Loading obsidian-outliner`);
             yield this.prepareSettings();
             this.obsidianSettings = new ObsidianSettings(this.app);
             this.logger = new Logger(this.settings);
@@ -3771,13 +4009,19 @@ class ObsidianOutlinerPlugin extends obsidian.Plugin {
         });
     }
     onunload() {
-        return __awaiter(this, void 0, void 0, function* () {
-            console.log(`Unloading obsidian-outliner`);
-            yield this.imeDetector.unload();
-            for (const feature of this.features) {
-                yield feature.unload();
-            }
-        });
+        var _a;
+        // Obsidian does not await onunload. Start every cleanup synchronously so
+        // one asynchronous failure cannot prevent the remaining features unloading.
+        if (this.imeDetector) {
+            void this.imeDetector.unload().catch((error) => {
+                console.error("Failed to unload Outliner IME detector", error);
+            });
+        }
+        for (const feature of (_a = this.features) !== null && _a !== void 0 ? _a : []) {
+            void feature.unload().catch((error) => {
+                console.error("Failed to unload Outliner feature", error);
+            });
+        }
     }
     prepareSettings() {
         return __awaiter(this, void 0, void 0, function* () {

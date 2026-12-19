@@ -1,9 +1,9 @@
 {
   "id": "refresh-preview",
   "name": "Refresh Any View",
-  "version": "3.7.1",
-  "minAppVersion": "1.14.5",
-  "description": "Allows to refresh any view without reopening it.",
+  "version": "3.9.0",
+  "minAppVersion": "1.15.1",
+  "description": "Re-renders any view in place, keeping your scroll position, so content that went stale updates without closing the tab.",
   "author": "mnaoumov",
   "authorUrl": "https://github.com/mnaoumov/",
   "isDesktopOnly": false,

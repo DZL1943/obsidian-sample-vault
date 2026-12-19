@@ -43,10 +43,10 @@ __export(main_exports, {
   default: () => CssEditorPlugin
 });
 module.exports = __toCommonJS(main_exports);
-var import_obsidian11 = require("obsidian");
+var import_obsidian13 = require("obsidian");
 
 // src/views/CssEditorView.ts
-var import_obsidian7 = require("obsidian");
+var import_obsidian9 = require("obsidian");
 var import_view10 = require("@codemirror/view");
 
 // node_modules/@replit/codemirror-vim/dist/index.js
@@ -10724,7 +10724,8 @@ function focusAndSelectElement(el) {
 
 // src/codemirror-extensions/color-picker.ts
 var import_view8 = require("@codemirror/view");
-var import_obsidian4 = require("obsidian");
+var import_state8 = require("@codemirror/state");
+var import_obsidian6 = require("obsidian");
 
 // node_modules/color-string/node_modules/color-name/index.js
 var color_name_default = {
@@ -12448,6 +12449,12 @@ function zeroArray(array, length) {
 }
 var color_default = Color;
 
+// src/components/ColorComponent.ts
+var import_obsidian5 = require("obsidian");
+
+// src/components/ColorPicker.ts
+var import_obsidian4 = require("obsidian");
+
 // src/utils/colors.ts
 var import_state7 = require("@codemirror/state");
 var import_language8 = require("@codemirror/language");
@@ -12469,56 +12476,47 @@ function findColorValues(state) {
       matches.push({
         from: node.from,
         to: node.to,
-        color: nodeText
+        color: nodeText,
+        readonly: usesVariable(nodeText)
       });
+      return false;
     } else if (node.name === "Comment") {
       const commentMatches = findColorsInComment(nodeText, node.from);
       matches.push(...commentMatches);
     }
+    return true;
   });
   return matches.sort((a, b) => a.from - b.from);
 }
-function convertToColorModel(color, model) {
-  switch (model) {
-    case "rgb":
-      return convertToRgb(color);
-    case "hsl":
-      return convertToHsl(color);
-    case "hex":
-      return convertToHex(color);
-    default:
-      return color;
-  }
-}
-function getColorModel(color) {
+var colorFormats = {
+  hex: "HEX",
+  rgb: "RGB",
+  hsl: "HSL"
+};
+function getColorFormat(color) {
+  if (color.startsWith("#") || isValidColorName(color)) return "hex";
   try {
-    if (color.startsWith("#")) return "hex";
-    if (isValidColorName(color)) return "hex";
-    return color_default(color).toJSON().model;
+    const { model } = color_default(color).toJSON();
+    return model === "rgb" || model === "hsl" ? model : "hex";
   } catch (e) {
     return "hex";
   }
 }
-function convertToHex(color) {
-  try {
-    return color_default(color).hex().toLowerCase();
-  } catch (e) {
-    return color;
+function isColorFormat(value) {
+  return value in colorFormats;
+}
+function formatColor(color, format) {
+  switch (format) {
+    case "rgb":
+      return roundAlpha(color).rgb().string();
+    case "hsl":
+      return roundAlpha(color).hsl().round().string();
+    case "hex":
+      return (color.alpha() < 1 ? color.hexa() : color.hex()).toLowerCase();
   }
 }
-function convertToRgb(color) {
-  try {
-    return color_default(color).rgb().toString();
-  } catch (e) {
-    return color;
-  }
-}
-function convertToHsl(color) {
-  try {
-    return color_default(color).hsl().round().toString();
-  } catch (e) {
-    return color;
-  }
+function roundAlpha(color) {
+  return color.alpha(Math.round(color.alpha() * 100) / 100);
 }
 function isColorValue(nodeName, nodeText) {
   switch (nodeName) {
@@ -12527,10 +12525,13 @@ function isColorValue(nodeName, nodeText) {
     case "ValueName":
       return isValidColorName(nodeText);
     case "CallExpression":
-      return /^(rgb|rgba|hsl|hsla|hwb)\s*\(/.test(nodeText);
+      return /^(rgb|rgba|hsl|hsla|hwb|var)\s*\(/.test(nodeText);
     default:
       return false;
   }
+}
+function usesVariable(text) {
+  return /\bvar\s*\(/.test(text);
 }
 var validColorNames = /* @__PURE__ */ new Set([
   "aliceblue",
@@ -12712,9 +12713,12 @@ function findColorsInComment(commentText, commentStart) {
         matches.push({
           from: absoluteStart,
           to: absoluteEnd,
-          color: nodeText
+          color: nodeText,
+          readonly: usesVariable(nodeText)
         });
+        return false;
       }
+      return true;
     });
   } catch (error) {
     console.warn(
@@ -12725,14 +12729,571 @@ function findColorsInComment(commentText, commentStart) {
   return matches;
 }
 
+// src/components/ColorPicker.ts
+var ColorPicker = class {
+  constructor(containerEl, color, format, onChange) {
+    this.format = format;
+    this.onChange = onChange;
+    this.fieldInputs = [];
+    this.pendingFrame = null;
+    this.destroyed = false;
+    this.hsva = toHsva(color);
+    this.el = containerEl.createDiv("css-editor-color-picker");
+    this.svEl = this.el.createDiv({
+      cls: "css-editor-color-picker-sv",
+      attr: {
+        tabindex: "0",
+        role: "slider",
+        "aria-label": "Saturation and brightness"
+      }
+    });
+    this.svEl.createDiv("css-editor-color-picker-handle");
+    onDrag(this.svEl, (x, y) => this.set({ s: x, v: 1 - y }));
+    onArrowKeys(
+      this.svEl,
+      (dx, dy) => this.set({
+        s: clamp2(this.hsva.s + dx / 100),
+        v: clamp2(this.hsva.v - dy / 100)
+      })
+    );
+    this.hueEl = this.createBar("css-editor-color-picker-hue", "Hue");
+    onDrag(this.hueEl, (x) => this.set({ h: x * 360 }));
+    onArrowKeys(
+      this.hueEl,
+      (dx, dy) => this.set({ h: clamp2(this.hsva.h + dx - dy, 0, 360) })
+    );
+    this.alphaEl = this.createBar(
+      "css-editor-color-picker-alpha",
+      "Opacity"
+    );
+    onDrag(this.alphaEl, (x) => this.set({ a: x }));
+    onArrowKeys(
+      this.alphaEl,
+      (dx, dy) => this.set({ a: clamp2(this.hsva.a + (dx - dy) / 100) })
+    );
+    const footerEl = this.el.createDiv("css-editor-color-picker-footer");
+    this.fieldsEl = footerEl.createDiv("css-editor-color-picker-fields");
+    const controlsEl = footerEl.createDiv(
+      "css-editor-color-picker-controls"
+    );
+    this.formatDropdown = new import_obsidian4.DropdownComponent(controlsEl).addOptions(colorFormats).setValue(format).onChange((value) => {
+      if (isColorFormat(value)) this.setFormat(value);
+    });
+    this.formatDropdown.selectEl.setAttr("aria-label", "Color format");
+    const EyeDropper = this.el.win.EyeDropper;
+    if (EyeDropper && !import_obsidian4.Platform.isMobile) {
+      new import_obsidian4.ExtraButtonComponent(controlsEl).setIcon("pipette").setTooltip("Pick color from screen").onClick(() => {
+        new EyeDropper().open().then(
+          ({ sRGBHex }) => this.setColor(color_default(sRGBHex).alpha(this.hsva.a))
+        ).catch(() => {
+        });
+      });
+    }
+    this.buildFields();
+    this.render();
+  }
+  focus() {
+    this.svEl.focus();
+  }
+  destroy() {
+    this.destroyed = true;
+    if (this.pendingFrame !== null) {
+      this.el.win.cancelAnimationFrame(this.pendingFrame);
+      this.pendingFrame = null;
+    }
+  }
+  createBar(cls, label) {
+    const barEl = this.el.createDiv({
+      cls: ["css-editor-color-picker-bar", cls],
+      attr: { tabindex: "0", role: "slider", "aria-label": label }
+    });
+    barEl.createDiv("css-editor-color-picker-handle");
+    return barEl;
+  }
+  setColor(color, hue) {
+    const next = toHsva(color);
+    if (hue !== void 0) {
+      next.h = hue;
+    } else if (next.s === 0 || next.v === 0) {
+      next.h = this.hsva.h;
+    }
+    this.hsva = next;
+    this.render();
+    this.scheduleChange();
+  }
+  setFormat(format) {
+    if (format === this.format) return;
+    this.format = format;
+    this.formatDropdown.setValue(format);
+    this.buildFields();
+    this.render();
+    this.scheduleChange();
+  }
+  buildFields() {
+    this.fieldsEl.empty();
+    this.fieldInputs = [];
+    if (this.format === "hex") {
+      const input = this.createField("HEX", "Hex", "text");
+      input.addEventListener("change", () => {
+        let value = input.value.trim();
+        if (/^[0-9a-f]{3,8}$/i.test(value)) value = `#${value}`;
+        try {
+          this.setColor(color_default(value));
+          this.setFormat(getColorFormat(value));
+        } catch (e) {
+          this.render();
+        }
+      });
+      return;
+    }
+    for (const channel of formatChannels[this.format]) {
+      const input = this.createField(
+        channel.label,
+        channel.name,
+        "number"
+      );
+      input.setAttrs({ min: 0, max: channel.max, step: channel.step });
+      input.addEventListener("input", () => this.applyChannels());
+    }
+  }
+  createField(label, name, type) {
+    const fieldEl = this.fieldsEl.createEl("label", {
+      cls: "css-editor-color-picker-field"
+    });
+    const input = fieldEl.createEl("input", {
+      type,
+      attr: { "aria-label": name, spellcheck: "false" }
+    });
+    fieldEl.createSpan({ text: label });
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") input.blur();
+    });
+    input.addEventListener("blur", () => this.render());
+    this.fieldInputs.push(input);
+    return input;
+  }
+  applyChannels() {
+    const values2 = this.fieldInputs.map((input) => input.valueAsNumber);
+    if (values2.length !== 4 || values2.some((value) => isNaN(value))) return;
+    const [x, y, z, a] = values2;
+    if (this.format === "rgb") {
+      this.setColor(
+        color_default.rgb(
+          clamp2(x, 0, 255),
+          clamp2(y, 0, 255),
+          clamp2(z, 0, 255)
+        ).alpha(clamp2(a))
+      );
+    } else if (this.format === "hsl") {
+      const h = clamp2(x, 0, 360);
+      this.setColor(
+        color_default.hsl(h, clamp2(y, 0, 100), clamp2(z, 0, 100)).alpha(
+          clamp2(a)
+        ),
+        h
+      );
+    }
+  }
+  channelValues(color) {
+    const a = Math.round(this.hsva.a * 100) / 100;
+    if (this.format === "rgb") {
+      const [r = 0, g = 0, b = 0] = color.rgb().round().array();
+      return [r, g, b, a];
+    }
+    const [, s = 0, l = 0] = color.hsl().round().array();
+    return [Math.round(this.hsva.h), s, l, a];
+  }
+  set(partial) {
+    this.hsva = { ...this.hsva, ...partial };
+    this.render();
+    this.scheduleChange();
+  }
+  toColor() {
+    const { h, s, v, a } = this.hsva;
+    return color_default.hsv(h, s * 100, v * 100).alpha(a);
+  }
+  scheduleChange() {
+    if (this.destroyed || this.pendingFrame !== null) return;
+    this.pendingFrame = this.el.win.requestAnimationFrame(() => {
+      this.pendingFrame = null;
+      if (!this.destroyed) this.onChange(this.toColor(), this.format);
+    });
+  }
+  render() {
+    const { h, s, v, a } = this.hsva;
+    const color = this.toColor();
+    this.el.setCssProps({
+      "--picker-hue": `hsl(${h}, 100%, 50%)`,
+      "--picker-color": color.alpha(1).rgb().string(),
+      "--picker-sv-x": `${s * 100}%`,
+      "--picker-sv-y": `${(1 - v) * 100}%`,
+      "--picker-hue-x": `${h / 360 * 100}%`,
+      "--picker-alpha-x": `${a * 100}%`
+    });
+    this.svEl.setAttr(
+      "aria-valuetext",
+      `Saturation ${Math.round(s * 100)}%, brightness ${Math.round(v * 100)}%`
+    );
+    setSliderAria(this.hueEl, Math.round(h), 360, `${Math.round(h)}\xB0`);
+    setSliderAria(
+      this.alphaEl,
+      Math.round(a * 100),
+      100,
+      `${Math.round(a * 100)}%`
+    );
+    const active = this.el.doc.activeElement;
+    const values2 = this.format === "hex" ? [formatColor(color, "hex")] : this.channelValues(color);
+    this.fieldInputs.forEach((input, i) => {
+      var _a;
+      if (input !== active) input.value = String((_a = values2[i]) != null ? _a : "");
+    });
+  }
+};
+var alphaChannel = { label: "A", name: "Alpha", max: 1, step: 0.01 };
+var formatChannels = {
+  rgb: [
+    { label: "R", name: "Red", max: 255, step: 1 },
+    { label: "G", name: "Green", max: 255, step: 1 },
+    { label: "B", name: "Blue", max: 255, step: 1 },
+    alphaChannel
+  ],
+  hsl: [
+    { label: "H", name: "Hue", max: 360, step: 1 },
+    { label: "S", name: "Saturation", max: 100, step: 1 },
+    { label: "L", name: "Lightness", max: 100, step: 1 },
+    alphaChannel
+  ]
+};
+function toHsva(color) {
+  const { h = 0, s = 0, v = 0 } = color.hsv().object();
+  return { h, s: s / 100, v: v / 100, a: color.alpha() };
+}
+function clamp2(value, min = 0, max = 1) {
+  return Math.min(max, Math.max(min, value));
+}
+function setSliderAria(el, now, max, text) {
+  el.setAttrs({
+    "aria-valuemin": "0",
+    "aria-valuemax": String(max),
+    "aria-valuenow": String(now),
+    "aria-valuetext": text
+  });
+}
+function onDrag(el, onMove) {
+  const move = (e) => {
+    const rect = el.getBoundingClientRect();
+    onMove(
+      clamp2((e.clientX - rect.left) / rect.width),
+      clamp2((e.clientY - rect.top) / rect.height)
+    );
+  };
+  el.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    el.focus();
+    el.setPointerCapture(e.pointerId);
+    move(e);
+  });
+  el.addEventListener("pointermove", (e) => {
+    if (el.hasPointerCapture(e.pointerId)) move(e);
+  });
+}
+function onArrowKeys(el, onStep) {
+  el.addEventListener("keydown", (e) => {
+    const step = e.shiftKey ? 10 : 1;
+    const delta = {
+      ArrowLeft: [-step, 0],
+      ArrowRight: [step, 0],
+      ArrowUp: [0, -step],
+      ArrowDown: [0, step]
+    }[e.key];
+    if (!delta) return;
+    e.preventDefault();
+    onStep(delta[0], delta[1]);
+  });
+}
+
+// src/components/ColorComponent.ts
+var activePopover = null;
+function closeColorPopover(owner) {
+  if ((activePopover == null ? void 0 : activePopover.owner) === owner) activePopover.close();
+}
+var ColorComponent = class extends import_obsidian5.ValueComponent {
+  constructor(containerEl, owner) {
+    super();
+    this.owner = owner;
+    this.color = color_default("#000000");
+    this.format = "hex";
+    this.ignoreNextClick = false;
+    this.swatchEl = containerEl.createSpan({
+      cls: "css-editor-color-swatch",
+      attr: { role: "button", tabindex: "0", "aria-label": "Edit color" }
+    });
+    this.swatchEl.addEventListener("pointerdown", () => {
+      if (activePopover) {
+        activePopover.close();
+        this.ignoreNextClick = true;
+      }
+    });
+    this.swatchEl.addEventListener("click", (e) => {
+      e.preventDefault();
+      if (this.ignoreNextClick) {
+        this.ignoreNextClick = false;
+        return;
+      }
+      this.openPopover();
+    });
+    this.swatchEl.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      e.preventDefault();
+      if (activePopover) {
+        activePopover.dismiss();
+      } else {
+        this.openPopover();
+      }
+    });
+    this.render();
+  }
+  setDisabled(disabled) {
+    super.setDisabled(disabled);
+    this.swatchEl.toggleClass("is-disabled", disabled);
+    this.swatchEl.setAttr("aria-disabled", disabled ? "true" : "false");
+    return this;
+  }
+  getValue() {
+    return formatColor(this.color, this.format);
+  }
+  setValue(value) {
+    try {
+      this.color = color_default(value);
+      this.format = getColorFormat(value);
+    } catch (e) {
+      return this;
+    }
+    this.render();
+    return this;
+  }
+  onChange(callback) {
+    this.changeCallback = callback;
+    return this;
+  }
+  /** Called when the user closes the popover with the keyboard. */
+  onDismiss(callback) {
+    this.dismissCallback = callback;
+    return this;
+  }
+  openPopover() {
+    if (this.disabled) return;
+    activePopover == null ? void 0 : activePopover.close();
+    const popover = new ColorPopover(
+      this.owner,
+      this.swatchEl,
+      this.color,
+      this.format,
+      (color, format) => {
+        var _a;
+        this.color = color;
+        this.format = format;
+        this.render();
+        (_a = this.changeCallback) == null ? void 0 : _a.call(this, this.getValue());
+      },
+      () => {
+        var _a;
+        return (_a = this.dismissCallback) == null ? void 0 : _a.call(this);
+      }
+    );
+    activePopover = popover;
+    this.owner.addChild(popover);
+  }
+  render() {
+    this.swatchEl.setCssProps({ "--swatch-color": this.color.string() });
+  }
+};
+var ColorPopover = class extends import_obsidian5.Component {
+  constructor(owner, anchorEl, color, format, onInput, onDismiss) {
+    super();
+    this.owner = owner;
+    this.anchorEl = anchorEl;
+    this.color = color;
+    this.format = format;
+    this.onInput = onInput;
+    this.onDismiss = onDismiss;
+    this.closed = false;
+    this.onPointerDown = (e) => {
+      var _a;
+      const target = e.target;
+      if (target && ((_a = this.el) == null ? void 0 : _a.contains(target))) return;
+      if ((target == null ? void 0 : target.instanceOf(Element)) && target.closest(".css-editor-color-swatch")) {
+        return;
+      }
+      this.close();
+    };
+    this.onKeyDown = (e) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.dismiss();
+    };
+    this.onScroll = (e) => {
+      var _a;
+      const target = e.target;
+      if (target && ((_a = this.el) == null ? void 0 : _a.contains(target))) return;
+      this.close();
+    };
+    this.doc = anchorEl.doc;
+    this.win = anchorEl.win;
+  }
+  onload() {
+    if (import_obsidian5.Platform.isPhone) {
+      this.modal = new ColorPickerModal(
+        this.owner.app,
+        this.color,
+        this.format,
+        this.onInput,
+        () => {
+          this.modal = void 0;
+          this.close();
+        }
+      );
+      this.modal.open();
+      return;
+    }
+    this.el = this.doc.body.createDiv("css-editor-color-popover");
+    this.picker = new ColorPicker(
+      this.el,
+      this.color,
+      this.format,
+      this.onInput
+    );
+    this.position();
+    this.picker.focus();
+    this.registerDomEvent(this.doc, "pointerdown", this.onPointerDown, {
+      capture: true
+    });
+    this.registerDomEvent(this.doc, "keydown", this.onKeyDown, {
+      capture: true
+    });
+    this.registerDomEvent(this.doc, "scroll", this.onScroll, {
+      capture: true
+    });
+    this.registerDomEvent(this.win, "resize", () => this.close());
+  }
+  onunload() {
+    var _a, _b;
+    this.closed = true;
+    const modal = this.modal;
+    this.modal = void 0;
+    modal == null ? void 0 : modal.close();
+    (_a = this.picker) == null ? void 0 : _a.destroy();
+    (_b = this.el) == null ? void 0 : _b.remove();
+    if (activePopover === this) activePopover = null;
+  }
+  close() {
+    if (this.closed) return;
+    this.owner.removeChild(this);
+  }
+  dismiss() {
+    this.close();
+    this.onDismiss();
+  }
+  position() {
+    if (!this.el) return;
+    const anchor = this.anchorEl.getBoundingClientRect();
+    const { offsetWidth: width, offsetHeight: height } = this.el;
+    const margin = 4;
+    const viewportWidth = this.doc.documentElement.clientWidth;
+    const viewportHeight = this.doc.documentElement.clientHeight;
+    let top = anchor.bottom + margin;
+    if (top + height > viewportHeight && anchor.top - margin - height >= 0) {
+      top = anchor.top - margin - height;
+    }
+    const left = Math.max(
+      margin,
+      Math.min(anchor.left, viewportWidth - width - margin)
+    );
+    this.el.setCssStyles({ top: `${top}px`, left: `${left}px` });
+  }
+};
+var ColorPickerModal = class extends import_obsidian5.Modal {
+  constructor(app, color, format, onInput, onClosed) {
+    super(app);
+    this.color = color;
+    this.format = format;
+    this.onInput = onInput;
+    this.onClosed = onClosed;
+    this.shouldRestoreSelection = false;
+  }
+  async onOpen() {
+    await super.onOpen();
+    this.modalEl.addClass("css-editor-color-modal");
+    this.setTitle("Color");
+    this.picker = new ColorPicker(
+      this.contentEl,
+      this.color,
+      this.format,
+      this.onInput
+    );
+    this.picker.focus();
+  }
+  onClose() {
+    var _a;
+    super.onClose();
+    (_a = this.picker) == null ? void 0 : _a.destroy();
+    this.contentEl.empty();
+    this.onClosed();
+  }
+};
+
+// src/utils/resolve-css-color.ts
+function resolveCssColor(expression, context) {
+  const wrapperEl = context.createSpan("css-editor-color-probe");
+  const probeEl = wrapperEl.createSpan();
+  try {
+    for (const candidate of [expression, `rgb(${expression})`]) {
+      probeEl.setCssProps({ color: candidate });
+      wrapperEl.setCssProps({ color: "rgb(1, 2, 3)" });
+      const first = probeEl.win.getComputedStyle(probeEl).color;
+      wrapperEl.setCssProps({ color: "rgb(4, 5, 6)" });
+      const second = probeEl.win.getComputedStyle(probeEl).color;
+      if (first === second) return first;
+    }
+    return null;
+  } finally {
+    wrapperEl.remove();
+  }
+}
+
 // src/codemirror-extensions/color-picker.ts
+var colorPickerChange = import_state8.Annotation.define();
+var refreshColors = import_state8.StateEffect.define();
+var ColorPreviewWidget = class extends import_view8.WidgetType {
+  constructor(expression, color) {
+    super();
+    this.expression = expression;
+    this.color = color;
+  }
+  eq(other) {
+    return this.expression === other.expression && this.color === other.color;
+  }
+  toDOM() {
+    const wrapper = createSpan({ cls: "css-editor-color-picker-wrapper" });
+    const swatch = wrapper.createSpan({
+      cls: ["css-editor-color-swatch", "is-readonly"]
+    });
+    swatch.setCssProps({ "--swatch-color": this.color });
+    (0, import_obsidian6.setTooltip)(swatch, `${this.expression}
+${this.color}`);
+    return wrapper;
+  }
+};
 var ColorPickerWidget = class extends import_view8.WidgetType {
-  constructor(color, from, to, view) {
+  constructor(color, from, to, view, owner) {
     super();
     this.color = color;
     this.from = from;
     this.to = to;
     this.view = view;
+    this.owner = owner;
   }
   eq(other) {
     return this.color === other.color && this.from === other.from && this.to === other.to;
@@ -12740,28 +13301,54 @@ var ColorPickerWidget = class extends import_view8.WidgetType {
   toDOM() {
     const wrapper = createSpan();
     wrapper.className = "css-editor-color-picker-wrapper";
-    new import_obsidian4.ColorComponent(wrapper).setValue(convertToHex(this.color)).onChange((newColor) => {
-      const model = getColorModel(this.color);
+    const from = this.from;
+    let currentText = this.color;
+    new ColorComponent(wrapper, this.owner).setValue(this.color).onChange((insert) => {
+      if (insert === currentText) return;
       this.view.dispatch({
-        changes: {
-          from: this.from,
-          to: this.to,
-          insert: convertToColorModel(newColor, model)
-        }
+        changes: { from, to: from + currentText.length, insert },
+        annotations: colorPickerChange.of(true)
+      });
+      currentText = insert;
+    }).onDismiss(() => {
+      this.view.focus();
+      this.view.dispatch({
+        selection: { anchor: from + currentText.length }
       });
     });
     return wrapper;
   }
 };
-var colorPickerPlugin = import_view8.ViewPlugin.fromClass(
+var colorPickerPlugin = (owner) => import_view8.ViewPlugin.fromClass(
   class {
     constructor(view) {
+      this.resolvedColors = /* @__PURE__ */ new Map();
+      this.cssChangeRef = owner.app.workspace.on("css-change", () => {
+        view.dispatch({ effects: refreshColors.of(null) });
+      });
       this.decorations = this.buildDecorations(view);
     }
     update(update) {
-      if (update.docChanged || update.viewportChanged) {
+      if (update.docChanged && !update.transactions.some(
+        (tr) => tr.annotation(colorPickerChange)
+      )) {
+        closeColorPopover(owner);
+      }
+      const refresh = update.transactions.some(
+        (tr) => tr.effects.some((effect) => effect.is(refreshColors))
+      );
+      if (refresh) this.resolvedColors.clear();
+      if (update.docChanged || update.viewportChanged || refresh) {
         this.decorations = this.buildDecorations(update.view);
       }
+    }
+    resolveColor(expression, view) {
+      let color = this.resolvedColors.get(expression);
+      if (color === void 0) {
+        color = resolveCssColor(expression, view.dom.doc.body);
+        this.resolvedColors.set(expression, color);
+      }
+      return color;
     }
     buildDecorations(view) {
       const builder = new Array();
@@ -12776,21 +13363,31 @@ var colorPickerPlugin = import_view8.ViewPlugin.fromClass(
         }
         const line = doc.lineAt(match.from);
         if (view.viewport.from <= line.to && line.from <= view.viewport.to) {
-          const decoration = import_view8.Decoration.widget({
-            widget: new ColorPickerWidget(
+          let widget;
+          if (match.readonly) {
+            const color = this.resolveColor(match.color, view);
+            if (!color) continue;
+            widget = new ColorPreviewWidget(match.color, color);
+          } else {
+            widget = new ColorPickerWidget(
               match.color,
               match.from,
               match.to,
-              view
-            ),
-            side: 1
-          });
-          builder.push(decoration.range(match.to));
+              view,
+              owner
+            );
+          }
+          builder.push(
+            import_view8.Decoration.widget({ widget, side: 1 }).range(
+              match.to
+            )
+          );
         }
       }
       return import_view8.Decoration.set(builder);
     }
     destroy() {
+      owner.app.workspace.offref(this.cssChangeRef);
       this.decorations = import_view8.Decoration.set([]);
     }
   },
@@ -12800,8 +13397,8 @@ var colorPickerPlugin = import_view8.ViewPlugin.fromClass(
 );
 
 // src/modals/CssSnippetDeleteConfirmModal.ts
-var import_obsidian5 = require("obsidian");
-var CssSnippetDeleteConfirmModal = class extends import_obsidian5.ConfirmationModal {
+var import_obsidian7 = require("obsidian");
+var CssSnippetDeleteConfirmModal = class extends import_obsidian7.ConfirmationModal {
   constructor(app, plugin, file, onDone) {
     super(app);
     this.deleted = false;
@@ -12815,7 +13412,7 @@ var CssSnippetDeleteConfirmModal = class extends import_obsidian5.ConfirmationMo
       text: "This action cannot be undone."
     });
     let dontAskAgain = false;
-    if (!import_obsidian5.Platform.isMobile) {
+    if (!import_obsidian7.Platform.isMobile) {
       this.addCheckbox("Don't ask again", (checked) => {
         dontAskAgain = checked;
       });
@@ -12889,7 +13486,7 @@ async function deleteSnippet(app, file) {
 // src/components/Search.ts
 var import_view9 = require("@codemirror/view");
 var import_search3 = require("@codemirror/search");
-var import_obsidian6 = require("obsidian");
+var import_obsidian8 = require("obsidian");
 var Search = class {
   constructor(parentScope, editor, parentEl, onClose) {
     this.editor = editor;
@@ -12931,11 +13528,11 @@ var Search = class {
       cls: "document-search-buttons",
       type: "text"
     });
-    new import_obsidian6.ButtonComponent(searchButtonContainerEl).setClass("document-search-button").setClass("clickable-icon").setIcon("lucide-arrow-up").setTooltip("Previous\n\u21E7 F3", { placement: "top" }).onClick(() => this.findPrevious());
-    new import_obsidian6.ButtonComponent(searchButtonContainerEl).setClass("document-search-button").setClass("clickable-icon").setIcon("lucide-arrow-down").setTooltip("Next\nF3", { placement: "top" }).onClick(() => this.findNext());
-    new import_obsidian6.ButtonComponent(searchButtonContainerEl).setClass("document-search-button").setClass("clickable-icon").setIcon("lucide-text-select").setTooltip("Find all\n\u2325 Enter", { placement: "top" }).onClick(() => this.findAll());
-    new import_obsidian6.ButtonComponent(documentSearchEl).setClass("document-search-close-button").setClass("clickable-icon").setIcon("lucide-x").setTooltip("Exit search", { placement: "top" }).onClick(() => this.close());
-    this.scope = new import_obsidian6.Scope(parentScope);
+    new import_obsidian8.ButtonComponent(searchButtonContainerEl).setClass("document-search-button").setClass("clickable-icon").setIcon("lucide-arrow-up").setTooltip("Previous\n\u21E7 F3", { placement: "top" }).onClick(() => this.findPrevious());
+    new import_obsidian8.ButtonComponent(searchButtonContainerEl).setClass("document-search-button").setClass("clickable-icon").setIcon("lucide-arrow-down").setTooltip("Next\nF3", { placement: "top" }).onClick(() => this.findNext());
+    new import_obsidian8.ButtonComponent(searchButtonContainerEl).setClass("document-search-button").setClass("clickable-icon").setIcon("lucide-text-select").setTooltip("Find all\n\u2325 Enter", { placement: "top" }).onClick(() => this.findAll());
+    new import_obsidian8.ButtonComponent(documentSearchEl).setClass("document-search-close-button").setClass("clickable-icon").setIcon("lucide-x").setTooltip("Exit search", { placement: "top" }).onClick(() => this.close());
+    this.scope = new import_obsidian8.Scope(parentScope);
     this.scope.register([], "F3", (e) => {
       e.preventDefault();
       this.findNext();
@@ -13089,7 +13686,7 @@ function createSearchCursor(editor, query) {
 
 // src/views/CssEditorView.ts
 var VIEW_TYPE_CSS = "css-editor-view";
-var CssEditorView = class extends import_obsidian7.ItemView {
+var CssEditorView = class extends import_obsidian9.ItemView {
   constructor(leaf, plugin) {
     var _a, _b;
     super(leaf);
@@ -13097,7 +13694,7 @@ var CssEditorView = class extends import_obsidian7.ItemView {
     this.isSavingTitle = false;
     /** If the editor contents differ from the file contents on disk */
     this.isEditorDirty = false;
-    this.requestSave = (0, import_obsidian7.debounce)(this.save.bind(this), 1e3);
+    this.requestSave = (0, import_obsidian9.debounce)(this.save.bind(this), 1e3);
     this.plugin = plugin;
     this.navigation = true;
     this.editor = new import_view10.EditorView({
@@ -13111,7 +13708,7 @@ var CssEditorView = class extends import_obsidian7.ItemView {
           import_language9.indentUnit.of("".padEnd(this.plugin.settings.indentSize))
         ),
         historyCompartment.of((0, import_commands3.history)()),
-        colorPickerPlugin,
+        colorPickerPlugin(this),
         relativeLineNumberGutter.of(
           (0, import_view10.lineNumbers)({
             formatNumber: this.plugin.settings.relativeLineNumbers ? relativeLineNumbersFormatter : absoluteLineNumbers
@@ -13136,7 +13733,7 @@ var CssEditorView = class extends import_obsidian7.ItemView {
         })
       ]
     });
-    this.scope = new import_obsidian7.Scope(this.app.scope);
+    this.scope = new import_obsidian9.Scope(this.app.scope);
     this.initialScope = this.scope;
     this.scope.register(null, "F2", () => {
       if (!this.file) return;
@@ -13166,7 +13763,7 @@ var CssEditorView = class extends import_obsidian7.ItemView {
       if (this.editor.hasFocus) window.clearInterval(timer);
     }, 200);
     this.registerInterval(timer);
-    if (import_obsidian7.Platform.isMobileApp) {
+    if (import_obsidian9.Platform.isMobileApp) {
       this.titleEl.addEventListener("touchstart", () => {
         this.titleEl.contentEditable = "true";
       });
@@ -13272,7 +13869,7 @@ var CssEditorView = class extends import_obsidian7.ItemView {
   onTitleBlur() {
     this.saveTitle(this.titleEl).catch(handleError);
     this.titleEl.spellcheck = false;
-    if (import_obsidian7.Platform.isMobileApp) {
+    if (import_obsidian9.Platform.isMobileApp) {
       this.titleEl.contentEditable = "false";
     }
     this.editor.focus();
@@ -13403,8 +14000,8 @@ var CssEditorView = class extends import_obsidian7.ItemView {
 };
 
 // src/modals/CssSnippetFuzzySuggestModal.ts
-var import_obsidian8 = require("obsidian");
-var CssSnippetFuzzySuggestModal = class extends import_obsidian8.FuzzySuggestModal {
+var import_obsidian10 = require("obsidian");
+var CssSnippetFuzzySuggestModal = class extends import_obsidian10.FuzzySuggestModal {
   constructor(app, plugin) {
     super(app);
     this.plugin = plugin;
@@ -13452,12 +14049,12 @@ var CssSnippetFuzzySuggestModal = class extends import_obsidian8.FuzzySuggestMod
     this.setInstructions([
       { command: "\u2191\u2193", purpose: "to navigate" },
       {
-        command: import_obsidian8.Platform.isMacOS ? "\u2318 \u21B5" : "ctrl \u21B5",
+        command: import_obsidian10.Platform.isMacOS ? "\u2318 \u21B5" : "ctrl \u21B5",
         purpose: "to open in new tab"
       },
       { command: "shift \u21B5", purpose: "to create" },
       {
-        command: import_obsidian8.Platform.isMacOS ? "\u2318 del" : "ctrl del",
+        command: import_obsidian10.Platform.isMacOS ? "\u2318 del" : "ctrl del",
         purpose: "to delete"
       },
       { command: "tab", purpose: "to enable/disable" },
@@ -13517,7 +14114,7 @@ var CssSnippetFuzzySuggestModal = class extends import_obsidian8.FuzzySuggestMod
       const isEnabled = this.isEnabled(item.item);
       const isNewElement = this.inputEl.value.trim().length > 0 && item.match.score === 0;
       if (!isNewElement) {
-        const button = new import_obsidian8.ButtonComponent(el).setButtonText(isEnabled ? "enabled" : "disabled").setClass("css-editor-status").onClick((e) => {
+        const button = new import_obsidian10.ButtonComponent(el).setButtonText(isEnabled ? "enabled" : "disabled").setClass("css-editor-status").onClick((e) => {
           e.stopPropagation();
           const newState = toggleSnippetFileState(
             this.app,
@@ -13530,6 +14127,11 @@ var CssSnippetFuzzySuggestModal = class extends import_obsidian8.FuzzySuggestMod
             button.removeCta();
           }
         });
+        button.buttonEl.tabIndex = -1;
+        button.buttonEl.addEventListener(
+          "mousedown",
+          (e) => e.preventDefault()
+        );
         if (isEnabled) {
           button.setCta();
         }
@@ -13605,7 +14207,7 @@ var CssSnippetFuzzySuggestModal = class extends import_obsidian8.FuzzySuggestMod
       } else if (evt.key === "Delete") {
         tryDeleteSnippet(this.plugin, item).then((deleted) => {
           if (deleted) {
-            new import_obsidian8.Notice(`"${item.name}" was deleted.`);
+            new import_obsidian10.Notice(`"${item.name}" was deleted.`);
           }
         }).catch((err) => {
           handleError(err, "Failed to delete CSS file.");
@@ -13675,8 +14277,8 @@ function isKeymapInfo(hotkey) {
 }
 
 // src/modals/CssSnippetCreateModal.ts
-var import_obsidian9 = require("obsidian");
-var CssSnippetCreateModal = class extends import_obsidian9.Modal {
+var import_obsidian11 = require("obsidian");
+var CssSnippetCreateModal = class extends import_obsidian11.Modal {
   constructor(app, plugin) {
     super(app);
     this.value = "";
@@ -13689,7 +14291,7 @@ var CssSnippetCreateModal = class extends import_obsidian9.Modal {
     this.buildForm();
   }
   buildForm() {
-    const textInput = new import_obsidian9.TextComponent(this.contentEl);
+    const textInput = new import_obsidian11.TextComponent(this.contentEl);
     textInput.setPlaceholder("CSS snippet file name (ex: snippet.css)");
     textInput.onChange((val) => this.value = val);
     textInput.inputEl.addEventListener("keydown", (evt) => {
@@ -13698,8 +14300,8 @@ var CssSnippetCreateModal = class extends import_obsidian9.Modal {
     const buttonContainer = this.contentEl.createDiv(
       "modal-button-container"
     );
-    new import_obsidian9.ButtonComponent(buttonContainer).setButtonText("Save").setCta().onClick(() => this.save());
-    new import_obsidian9.ButtonComponent(buttonContainer).setButtonText("Cancel").onClick(() => this.close());
+    new import_obsidian11.ButtonComponent(buttonContainer).setButtonText("Save").setCta().onClick(() => this.save());
+    new import_obsidian11.ButtonComponent(buttonContainer).setButtonText("Cancel").onClick(() => this.close());
   }
   async handleKeydown(evt) {
     if (evt.key === "Escape") {
@@ -13721,7 +14323,7 @@ var CssSnippetCreateModal = class extends import_obsidian9.Modal {
 // src/settings/CssEditorSettingTab.ts
 var import_language10 = require("@codemirror/language");
 var import_view11 = require("@codemirror/view");
-var import_obsidian10 = require("obsidian");
+var import_obsidian12 = require("obsidian");
 function updateCSSEditorView(app, spec) {
   app.workspace.getLeavesOfType(VIEW_TYPE_CSS).forEach((leaf) => {
     if (leaf.view instanceof CssEditorView) {
@@ -13730,7 +14332,7 @@ function updateCSSEditorView(app, spec) {
   });
 }
 var _CSSEditorSettingTab_instances, applyLineWrap_fn, applyIndentSize_fn, applyRelativeLineNumbers_fn;
-var CSSEditorSettingTab = class extends import_obsidian10.PluginSettingTab {
+var CSSEditorSettingTab = class extends import_obsidian12.PluginSettingTab {
   constructor(app, plugin) {
     super(app, plugin);
     __privateAdd(this, _CSSEditorSettingTab_instances);
@@ -13825,14 +14427,14 @@ var DEFAULT_SETTINGS = {
 var css_icon_default = '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 1000 1000" role="img">\n  <defs>\n    <mask id="css-editor-logo-cutout-mask">\n      <rect width="1000" height="1000" fill="white"/>\n      <path fill="black" d="m358.1,920c-64.23-.06-103.86-36.23-103.1-102.79,0,0,0-168.39,0-168.39,0-33.74,9.88-59.4,29.64-76.96,35.49-34.19,117.83-36.27,152.59.52,21.42,18.89,29.5,57.48,27.58,93.49h-73.72c.56-14.15-.19-35.58-8.51-43.65-10.81-14.63-39.36-12.91-46.91,2.32-4.64,8.26-6.96,20.49-6.96,36.67v146.18c0,30.65,10.65,46.15,31.96,46.49,9.96,0,17.53-3.62,22.68-10.85,7.19-8.58,8.31-27.58,7.73-41.32h73.72c5.04,70.07-36.32,119.16-106.71,118.29Zm234.04,0c-71.17.98-103.01-49.66-101.04-118.29h69.59c-1.93,29.92,8.35,57.17,32.99,55.27,10.99,0,18.73-3.44,23.2-10.33,8.5-12.59,10.09-48.95-2.06-63.02-8.49-13.55-39.03-25.51-55.16-33.57-23.03-11.02-39.61-24.1-49.75-39.26-22.87-33.64-20.75-107.48,11.34-137.4,31.18-36.92,112.61-38.62,143.82-.77,19.25,19.51,27.66,57.9,26.03,93.23h-67.02c.57-14.52-.8-37.95-6.44-46.49-3.95-7.23-11.43-10.85-22.42-10.85-19.59,0-29.38,11.71-29.38,35.12.21,24.86,9.9,35.06,32.48,45.45,29.24,11.36,66.42,30.76,79.9,54.24,40.2,71.54,12.62,180.82-86.09,176.65Zm224.76,0c-71.17.98-103.01-49.66-101.04-118.29h69.59c-1.93,29.92,8.35,57.17,32.99,55.27,10.99,0,18.73-3.44,23.2-10.33,8.5-12.59,10.09-48.95-2.06-63.02-8.49-13.55-39.03-25.51-55.16-33.57-23.03-11.02-39.61-24.1-49.75-39.26-22.87-33.64-20.75-107.48,11.34-137.4,31.18-36.92,112.61-38.62,143.82-.77,19.25,19.51,27.66,57.9,26.03,93.23h-67.02c.57-14.52-.8-37.95-6.44-46.49-3.95-7.23-11.43-10.85-22.42-10.85-19.59,0-29.38,11.71-29.38,35.12.21,24.86,9.9,35.06,32.48,45.45,29.24,11.36,66.42,30.76,79.9,54.24,40.2,71.54,12.62,180.82-86.09,176.65Z"/>\n    </mask>\n  </defs>\n  <path fill="currentColor" mask="url(#css-editor-logo-cutout-mask)" d="M0 0H840A160 160 0 0 1 1000 160V840A160 160 0 0 1 840 1000H160A160 160 0 0 1 0 840V0Z"/>\n</svg>';
 
 // src/main.ts
-var CssEditorPlugin = class extends import_obsidian11.Plugin {
+var CssEditorPlugin = class extends import_obsidian13.Plugin {
   constructor() {
     super(...arguments);
     this.settings = DEFAULT_SETTINGS;
   }
   async onload() {
     await this.loadSettings();
-    (0, import_obsidian11.addIcon)("css-editor-logo", css_icon_default);
+    (0, import_obsidian13.addIcon)("css-editor-logo", css_icon_default);
     this.addCommand({
       id: "create-css-snippet",
       name: "Create CSS snippet",
@@ -13862,7 +14464,7 @@ var CssEditorPlugin = class extends import_obsidian11.Plugin {
         const cssFile = new CssFile(file);
         tryDeleteSnippet(this, cssFile).then((deleted) => {
           if (deleted) {
-            new import_obsidian11.Notice(`"${cssFile.name}" was deleted.`);
+            new import_obsidian13.Notice(`"${cssFile.name}" was deleted.`);
           }
         }).catch((err) => {
           handleError(err, "Failed to delete CSS file.");
@@ -13881,7 +14483,7 @@ var CssEditorPlugin = class extends import_obsidian11.Plugin {
         if (checking) return true;
         const cssFile = new CssFile(file);
         const isEnabled = toggleSnippetFileState(this.app, cssFile);
-        new import_obsidian11.Notice(
+        new import_obsidian13.Notice(
           `"${cssFile.name}" is now ${isEnabled ? "enabled" : "disabled"}.`
         );
         return true;
@@ -13923,7 +14525,7 @@ var CssEditorPlugin = class extends import_obsidian11.Plugin {
     var _a, _b;
     const file = await createSnippetFile(this.app, filename, "");
     (_b = (_a = this.app.customCss) == null ? void 0 : _a.setCssEnabledStatus) == null ? void 0 : _b.call(_a, file.basename, true);
-    new import_obsidian11.Notice(`"${file.name}" was created.`);
+    new import_obsidian13.Notice(`"${file.name}" was created.`);
     await openView(this.app.workspace, VIEW_TYPE_CSS, openInNewTab, {
       file
     });
